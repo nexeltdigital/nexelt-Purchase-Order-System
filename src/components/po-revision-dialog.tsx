@@ -1,0 +1,103 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle, Input, Label, Textarea } from "@/components/ui/primitives";
+
+interface EditableLine {
+  description: string; sku: string; quantity: string; unit: string; unitRate: string;
+  taxRate: string; subscriptionStartDate: string; subscriptionEndDate: string;
+  subscriptionTerm: string; autoRenew: boolean;
+}
+
+export function PoRevisionDialog({ poId, open, onOpenChange }: {
+  poId: string; open: boolean; onOpenChange: (v: boolean) => void;
+}) {
+  const router = useRouter();
+  const [reason, setReason] = useState("");
+  const [paymentTerms, setPaymentTerms] = useState("");
+  const [deliveryDue, setDeliveryDue] = useState("");
+  const [lines, setLines] = useState<EditableLine[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [base, setBase] = useState<Record<string, unknown> | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    fetch(`/api/po/${poId}`).then((r) => r.json()).then(({ po }) => {
+      setError("");
+      const source = po.draftItems?.length ? po.draftItems : po.revisions?.[0]?.items ?? [];
+      setBase(po);
+      setPaymentTerms(po.paymentTerms ?? "Net 30");
+      setDeliveryDue(po.poDate ? String(po.poDate).slice(0, 10) : "");
+      setLines(source.map((i: Record<string, unknown>) => ({
+        description: String(i.description ?? ""), sku: String(i.sku ?? ""),
+        quantity: String(i.quantity ?? "1"), unit: String(i.unit ?? "Seat"),
+        unitRate: String(i.unitRate ?? "0.00"), taxRate: String(i.taxRate ?? "18.00"),
+        subscriptionStartDate: i.subscriptionStartDate ? String(i.subscriptionStartDate).slice(0, 10) : "",
+        subscriptionEndDate: i.subscriptionEndDate ? String(i.subscriptionEndDate).slice(0, 10) : "",
+        subscriptionTerm: String(i.subscriptionTerm ?? "Annual"), autoRenew: Boolean(i.autoRenew),
+      })));
+    }).catch(() => setError("Could not load PO details"));
+  }, [open, poId]);
+
+  async function submit() {
+    if (!base || !reason.trim()) return;
+    setBusy(true); setError("");
+    const input = {
+      poType: base.poType, customerId: base.customerId, vendorId: base.vendorId,
+      customerPoAvailability: (base.customerPoRef as { kind?: string } | null)?.kind ?? "PLACEHOLDER",
+      originalPoNumber: (base.customerPoRef as { originalPoNumber?: string | null } | null)?.originalPoNumber ?? null,
+      originalPoDate: null,
+      placeholderSource: (base.customerPoRef as { sourceCode?: string | null } | null)?.sourceCode ?? null,
+      sourceReference: base.sourceReference ?? null,
+      poDate: base.poDate ? String(base.poDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      deliveryDue, paymentTerms, currency: base.currency,
+      servicePlatform: base.servicePlatform, tenantAccountId: base.tenantAccountId,
+      orderAction: base.orderAction, domain: base.domain, notes: base.notes,
+      items: lines.map((l, i) => ({
+        lineNo: i + 1, description: l.description, sku: l.sku || null,
+        quantity: l.quantity, unit: l.unit, unitRate: l.unitRate, taxRate: l.taxRate,
+        subscriptionStartDate: l.subscriptionStartDate || null,
+        subscriptionEndDate: l.subscriptionEndDate || null,
+        subscriptionTerm: l.subscriptionTerm || null, autoRenew: l.autoRenew,
+      })),
+    };
+    const res = await fetch(`/api/po/${poId}/revision`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: reason.trim(), input }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok) { setError(data.error ? `${data.error} ${JSON.stringify(data.issues ?? "")}` : "Revision failed"); return; }
+    onOpenChange(false); setReason(""); router.refresh();
+  }
+
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent>
+    <DialogTitle>Create New Revision</DialogTitle>
+    <p className="mt-1 text-xs text-slate-500">Original base PO number, original revision and archived PDF are permanently preserved. Totals are recalculated server-side.</p>
+    {error && <p className="mt-2 rounded bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <div><Label>Revision reason *</Label><Input value={reason} onChange={(e) => setReason(e.target.value)} /></div>
+      <div><Label>Delivery Due</Label><Input type="date" value={deliveryDue} onChange={(e) => setDeliveryDue(e.target.value)} /></div>
+      <div><Label>Payment Terms</Label><Input value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} /></div>
+    </div>
+    <div className="mt-4 space-y-3">
+      {lines.map((l, i) => <div key={i} className="rounded border border-slate-200 p-3">
+        <p className="mb-2 text-xs font-semibold text-slate-600">Line {i + 1}</p>
+        <div className="grid gap-2 sm:grid-cols-4">
+          <div className="sm:col-span-4"><Label>Description</Label><Input value={l.description} onChange={(e) => setLines((p) => p.map((x, j) => j === i ? { ...x, description: e.target.value } : x))} /></div>
+          <div><Label>Qty</Label><Input value={l.quantity} onChange={(e) => setLines((p) => p.map((x, j) => j === i ? { ...x, quantity: e.target.value } : x))} /></div>
+          <div><Label>Unit Rate</Label><Input value={l.unitRate} onChange={(e) => setLines((p) => p.map((x, j) => j === i ? { ...x, unitRate: e.target.value } : x))} /></div>
+          <div><Label>Tax %</Label><Input value={l.taxRate} onChange={(e) => setLines((p) => p.map((x, j) => j === i ? { ...x, taxRate: e.target.value } : x))} /></div>
+          <div><Label>Term</Label><Input value={l.subscriptionTerm} onChange={(e) => setLines((p) => p.map((x, j) => j === i ? { ...x, subscriptionTerm: e.target.value } : x))} /></div>
+        </div>
+      </div>)}
+    </div>
+    <div className="mt-5 flex justify-end gap-2">
+      <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
+      <Button size="sm" disabled={busy || !reason.trim()} onClick={submit}>{busy ? "Creating..." : "Create Revision"}</Button>
+    </div>
+  </DialogContent></Dialog>;
+}

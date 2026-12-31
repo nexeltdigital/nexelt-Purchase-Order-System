@@ -1,0 +1,57 @@
+# Phase Status — Nexelt PO System
+
+> Rules: follow phase order; never fabricate test results or mark incomplete work as
+> complete; stop for owner approval on production DB changes, destructive operations,
+> production credentials/hosting access, paid external services, or historical-data decisions.
+
+## Phase 01 — Requirements & Reference Analysis (COMPLETE)
+- Verbatim 4-page extraction: `docs/reference/REFERENCE-EXTRACT.md`
+- Field inventory, sample-total discrepancies, ambiguity register and reversible defaults:
+  `docs/reference/REFERENCE-ANALYSIS.md`
+- Confirmed both reference formats: `PO-[VND]-[YY]-[NNNNN]` and `INT-[SRC]-[YY]-[NNNNN]`
+- Confirmed reference sample math errors (`47,500.45`, `8,550.56`, `56,050.56` vs correct
+  `47,500.00`, `8,550.00`, `56,050.00`; words `Fifty-Six Thousand Fifty Rupees Only`).
+
+## Phase 02 — Schema, Migrations & Core Services (COMPLETE, UNAPPLIED)
+- `prisma/schema.prisma` validated (`npx prisma validate`), client generated (`npx prisma generate`).
+- Reviewed migration SQL: `prisma/migrations/20261231000000_init/migration.sql` and
+  `prisma/migrations/20261231000100_immutability_triggers/migration.sql`.
+- Restrictive FKs (`ON DELETE RESTRICT`), Decimal(14,2) financial columns, immutable
+  snapshot tables, database-level append-only/immutability triggers.
+- **Not applied to any database** (no local MySQL available; production migration requires
+  staging test, verified pre-migration backup, and owner approval).
+
+## Phase 03 — Application, PDFs, Security, Backup & Tests (IMPLEMENTED, PARTIALLY VERIFIED)
+- Next.js 16 App Router application: auth/RBAC, PO wizard, approval workflow, revisions,
+  cancellation, master data, reports, admin pages, API routes.
+- Server-side PDFKit generator for both reference layouts; private S3/local-private storage;
+  idempotent PDF generation with SHA-256 checksums; AES-256-GCM encrypted backups and
+  isolated restore script.
+- Verification completed on 2026-12-31 (no database connected):
+  - `npx prisma validate` — PASS
+  - `npx prisma generate` — PASS
+  - `npx tsc --noEmit` — PASS
+  - `npm run lint` — PASS (0 errors, 22 non-blocking warnings)
+  - `npm run test:unit` — PASS (23/23 tests; finance, numbering, PDF content,
+    RBAC/CSRF/MIME validation, CSV injection, backup encryption/retention)
+  - `npm run build` — PASS (compiled successfully; all 40 app routes collected)
+- **Not yet verified**: live DB integration tests, staging migration deployment, PDF visual
+  sign-off by owner, isolated off-site restore verification, Hostinger deployment.
+
+## Open Approvals / Blockers (REQUIRED BEFORE GO-LIVE)
+1. **Production database credentials & hosting access** — MySQL version/privileges,
+   cron quotas, persistent private storage path, separate test database.
+2. **Off-site storage (paid external service)** — S3-compatible private bucket for
+   issued PDFs/attachments and append-only backup bucket with Object Lock/versioning.
+3. **Owner approval for production migration** — staging test + verified pre-migration
+   backup + explicit approval before `prisma migrate deploy`.
+4. **Isolated restore verification** — backup protection is NOT operational until a
+   successful restore into a separate test database is executed and recorded.
+5. **Reference ambiguity sign-offs** (reversible defaults recorded in
+   `docs/reference/REFERENCE-ANALYSIS.md`): configurable sequence initial start values
+   (default 0 → `00001`), Master Admin approval requirement, internal placeholder
+   disclosure banner and column mapping, independent distributor/customer line rates.
+
+## Git Repository
+- Remote: `https://github.com/nexeltdigital/nexelt-Purchase-Order-System.git` (branch `main`).
+- No `.env`, secrets, database dumps, backups, or PDF/customer attachments committed.

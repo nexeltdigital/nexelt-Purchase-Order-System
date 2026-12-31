@@ -1,0 +1,39 @@
+# Dependencies & build
+node_modules/
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+src/generated/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+
+# Database dumps, backups, private documents
+*.sql
+!prisma/migrations/**/*.sql
+*.sql.gz
+*.dump
+*.bak
+*.tar.gz
+*.zip
+backups/
+private-storage/
+.private-storage/
+storage/
+uploads/
+*.pdf
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
