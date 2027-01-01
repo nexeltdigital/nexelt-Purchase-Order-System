@@ -1,13 +1,25 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ArrowLeft, Download, ExternalLink, FileText, AlertCircle, ShieldCheck, Paperclip, History } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requirePermission, permissionsForRoles } from "@/lib/rbac";
 import { formatINR } from "@/lib/finance";
 import { formatPoDate } from "@/lib/utils";
-import { Badge, Card, CardContent, CardHeader, CardTitle, DataTable } from "@/components/ui/primitives";
+import { Alert, Badge, Card, CardContent, CardHeader, CardTitle, DataTable } from "@/components/ui/primitives";
 import { PoActions } from "@/components/po-actions";
 
 export const dynamic = "force-dynamic";
+
+const STATUS_TONE = { DRAFT: "slate", PENDING_APPROVAL: "amber", APPROVED: "green", CANCELLED: "red" } as const;
+
+function Field({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5 border-b border-line py-2.5 last:border-0 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+      <dt className="shrink-0 text-xs text-muted">{label}</dt>
+      <dd className="min-w-0 text-sm font-medium text-ink sm:text-right">{value}</dd>
+    </div>
+  );
+}
 
 export default async function PoDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await requirePermission("po.view");
@@ -25,97 +37,157 @@ export default async function PoDetailPage({ params }: { params: Promise<{ id: s
   if (!po) notFound();
   const perms = [...permissionsForRoles(ctx.roles)];
   const latest = po.revisions[0] ?? null;
+  const statusTone = STATUS_TONE[po.status as keyof typeof STATUS_TONE] ?? "slate";
+  const attachments = [...po.attachments, ...(po.customerPoRef?.attachments ?? [])];
 
-  return <div className="space-y-5">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <Link href="/purchase-orders" className="text-xs text-blue-700">← All Purchase Orders</Link>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">{po.basePoNumber ?? "DRAFT (official number unassigned)"}</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          {po.poType === "VENDOR" ? "Vendor Purchase Order" : "Internal Placeholder Reference — NOT a customer-issued PO"}
-          {" · "}PO Date: {po.poDate ? formatPoDate(po.poDate) : "—"}
-          {" · "}Delivery Due: {po.deliveryDue ? formatPoDate(po.deliveryDue) : "—"}
-        </p>
-      </div>
-      <Badge tone={po.status === "APPROVED" ? "green" : po.status === "CANCELLED" ? "red" : po.status === "PENDING_APPROVAL" ? "amber" : "slate"}>{po.status.replace("_", " ")}</Badge>
-    </div>
-
-    <PoActions poId={po.id} status={po.status} permissions={perms} />
-
-    {po.status === "CANCELLED" && <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><strong>Cancelled:</strong> {po.cancelReason} · {po.cancelledAt?.toISOString().slice(0, 16).replace("T", " ")} UTC. Number, revisions, PDFs and audit records remain permanently retained.</div>}
-
-    <div className="grid gap-5 lg:grid-cols-2">
-      <Card><CardHeader><CardTitle>Parties & Order Reference</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
-        <p><span className="text-slate-500">End Customer:</span> <strong>{po.customer.name}</strong> {po.customer.gstin && <span className="text-xs text-slate-500">({po.customer.gstin})</span>}</p>
-        <p><span className="text-slate-500">Vendor / Distributor:</span> <strong>{po.vendor?.name ?? "N/A"}</strong></p>
-        <p><span className="text-slate-500">Customer PO Ref:</span> {po.customerPoRef?.placeholderPoNumber ?? po.customerPoRef?.originalPoNumber ?? "—"} <Badge tone={po.customerPoRef?.kind === "ORIGINAL" ? "green" : "amber"}>{po.customerPoRef?.kind ?? "N/A"}</Badge></p>
-        <p><span className="text-slate-500">Service / Platform:</span> {po.servicePlatform ?? "—"}</p>
-        <p><span className="text-slate-500">Tenant / Account ID:</span> {po.tenantAccountId ?? "—"}</p>
-        <p><span className="text-slate-500">Order Action:</span> {po.orderAction ?? "—"}</p>
-        <p><span className="text-slate-500">Domain:</span> {po.domain ?? "—"}</p>
-        <p><span className="text-slate-500">Payment Terms:</span> {po.paymentTerms} · <span className="text-slate-500">Currency:</span> {po.currency}</p>
-        {po.notes && <p className="rounded bg-slate-50 p-2 text-xs text-slate-600">{po.notes}</p>}
-      </CardContent></Card>
-      <Card><CardHeader><CardTitle>Financial Summary</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
-        <div className="flex justify-between"><span className="text-slate-500">Subtotal</span><span className="tabular-nums">{formatINR(po.subtotal)}</span></div>
-        <div className="flex justify-between"><span className="text-slate-500">GST</span><span className="tabular-nums">{formatINR(po.gstAmount)}</span></div>
-        <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold"><span>Grand Total</span><span className="tabular-nums text-blue-700">{formatINR(po.grandTotal)}</span></div>
-        <p className="pt-1 text-xs text-slate-500">{po.amountInWords}</p>
-        <p className="pt-2 text-xs text-slate-400">Tax treatment: {po.taxTreatment ?? "auto"} · Place of supply: {po.placeOfSupplyStateCode ?? "—"}</p>
-      </CardContent></Card>
-    </div>
-
-    <Card><CardHeader><CardTitle>Line Items</CardTitle></CardHeader><CardContent className="p-0">
-      <DataTable headers={["#", "Item / Description", "SKU", "Qty", "Unit", "Rate", "Tax%", "Amount", "Term"]}>
-        {(latest?.items.length ? latest.items : po.draftItems).map((i, idx) => (
-          <tr key={idx}>
-            <td className="px-4 py-3">{i.lineNo}</td>
-            <td className="px-4 py-3">{i.description}</td>
-            <td className="px-4 py-3 text-xs text-slate-600">{i.sku ?? "—"}</td>
-            <td className="px-4 py-3 text-right tabular-nums">{i.quantity.toString()}</td>
-            <td className="px-4 py-3">{i.unit}</td>
-            <td className="px-4 py-3 text-right tabular-nums">{formatINR(i.unitRate)}</td>
-            <td className="px-4 py-3 text-right">{i.taxRate.toString()}%</td>
-            <td className="px-4 py-3 text-right font-medium tabular-nums">{formatINR(i.amount)}</td>
-            <td className="px-4 py-3 text-xs text-slate-500">{[i.subscriptionStartDate ? formatPoDate(i.subscriptionStartDate) : null, i.subscriptionEndDate ? formatPoDate(i.subscriptionEndDate) : null].filter(Boolean).join(" to ") || i.subscriptionTerm || "—"} | Auto-renew: {i.autoRenew ? "On" : "Off"}</td>
-          </tr>
-        ))}
-      </DataTable>
-    </CardContent></Card>
-
-    <Card><CardHeader><CardTitle>Immutable Revisions & Archived PDFs</CardTitle></CardHeader><CardContent className="p-0">
-      <DataTable headers={["Revision", "PO Number", "Reason", "Template", "PDF", "SHA-256"]}>
-        {po.revisions.length === 0 ? <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">No issued revisions yet. Approve this PO to allocate its official number.</td></tr>
-          : po.revisions.map((r) => (
-            <tr key={r.id}>
-              <td className="px-4 py-3 font-medium">{r.revisionLabel}</td>
-              <td className="px-4 py-3 font-mono text-xs">{r.poNumber}</td>
-              <td className="px-4 py-3 text-xs text-slate-600">{r.revisionReason ?? "Initial issue"}</td>
-              <td className="px-4 py-3 text-xs text-slate-500">{r.templateVersion}</td>
-              <td className="px-4 py-3 text-xs">{r.document?.status === "READY"
-                ? <div className="flex gap-2"><a href={`/api/documents/${r.document.id}`} className="text-blue-700">Download</a><a href={`/api/documents/${r.document.id}?inline=true`} target="_blank" rel="noreferrer" className="text-blue-700">View</a></div>
-                : <Badge tone="amber">{r.document?.status ?? "PENDING"}</Badge>}</td>
-              <td className="px-4 py-3 font-mono text-[10px] text-slate-400">{r.document?.sha256.slice(0, 16) ?? "—"}…</td>
-            </tr>
-          ))}
-      </DataTable>
-    </CardContent></Card>
-
-    <div className="grid gap-5 lg:grid-cols-2">
-      <Card><CardHeader><CardTitle>Attachments</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">
-        {[...po.attachments, ...(po.customerPoRef?.attachments ?? [])].length === 0 ? <p className="text-slate-500">No attachments.</p>
-          : [...po.attachments, ...(po.customerPoRef?.attachments ?? [])].map((a) => (
-            <div key={a.id} className="flex justify-between"><a href={`/api/attachments/${a.id}`} className="text-blue-700">{a.originalFilename}</a><span className="text-xs text-slate-400">{a.mimeType} · {a.sha256.slice(0, 12)}…</span></div>
-          ))}
-      </CardContent></Card>
-      <Card><CardHeader><CardTitle>Approval & Audit History</CardTitle></CardHeader><CardContent className="space-y-2 text-xs">
-        {po.approvals.map((a) => (
-          <div key={a.id} className="flex justify-between border-b border-slate-100 pb-1.5 last:border-0">
-            <span><strong>{a.action}</strong> by {a.actor?.name ?? "system"}{a.comment ? ` — ${a.comment}` : ""}</span>
-            <span className="text-slate-400">{a.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <Link href="/purchase-orders" className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-ink hover:underline">
+            <ArrowLeft className="h-3.5 w-3.5" /> All Purchase Orders
+          </Link>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight text-ink">{po.basePoNumber ?? "DRAFT (official number unassigned)"}</h1>
+            <Badge tone={statusTone}>{po.status.replace("_", " ")}</Badge>
+            {po.currentRevisionNo > 1 && <Badge tone="blue">Rev {String(po.currentRevisionNo).padStart(2, "0")}</Badge>}
           </div>
-        ))}
-      </CardContent></Card>
+          <p className="mt-1.5 text-sm text-muted">
+            {po.poType === "VENDOR" ? "Vendor Purchase Order" : "Internal Placeholder Reference — NOT a customer-issued PO"}
+            {" · "}PO Date: {po.poDate ? formatPoDate(po.poDate) : "—"}
+            {" · "}Delivery Due: {po.deliveryDue ? formatPoDate(po.deliveryDue) : "—"}
+          </p>
+        </div>
+        {latest?.document?.status === "READY" && (
+          <div className="flex flex-wrap gap-2">
+            <a href={`/api/documents/${latest.document.id}?inline=true`} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center gap-2 rounded-lg border border-line-strong bg-surface px-3 text-xs font-medium text-ink-secondary hover:bg-surface-subtle">
+              <ExternalLink className="h-4 w-4" /> View PDF
+            </a>
+            <a href={`/api/documents/${latest.document.id}`} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-xs font-medium text-white hover:bg-brand-hover">
+              <Download className="h-4 w-4" /> Download PDF
+            </a>
+          </div>
+        )}
+      </div>
+
+      <PoActions poId={po.id} status={po.status} permissions={perms} />
+
+      {po.status === "CANCELLED" && (
+        <Alert tone="red"><AlertCircle className="h-4 w-4 shrink-0" />
+          <span><strong>Cancelled:</strong> {po.cancelReason} · {po.cancelledAt?.toISOString().slice(0, 16).replace("T", " ")} UTC. Number, revisions, PDFs and audit records remain permanently retained.</span>
+        </Alert>
+      )}
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
+          <CardHeader><CardTitle>Parties & Order Reference</CardTitle></CardHeader>
+          <CardContent>
+            <dl>
+              <Field label="End Customer" value={<>{po.customer.name} {po.customer.gstin && <span className="text-xs font-normal text-muted">({po.customer.gstin})</span>}</>} />
+              <Field label="Vendor / Distributor" value={po.vendor?.name ?? "N/A"} />
+              <Field label="Customer PO Ref" value={<span className="inline-flex flex-wrap items-center justify-end gap-2"><span className="font-mono text-xs">{po.customerPoRef?.placeholderPoNumber ?? po.customerPoRef?.originalPoNumber ?? "—"}</span><Badge tone={po.customerPoRef?.kind === "ORIGINAL" ? "green" : "amber"}>{po.customerPoRef?.kind ?? "N/A"}</Badge></span>} />
+              <Field label="Service / Platform" value={po.servicePlatform ?? "—"} />
+              <Field label="Tenant / Account ID" value={po.tenantAccountId ?? "—"} />
+              <Field label="Order Action" value={po.orderAction ?? "—"} />
+              <Field label="Domain" value={po.domain ?? "—"} />
+              <Field label="Payment Terms" value={`${po.paymentTerms} · ${po.currency}`} />
+            </dl>
+            {po.notes && <p className="mt-3 rounded-lg border border-line bg-surface-subtle/60 p-3 text-xs text-ink-secondary">{po.notes}</p>}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader><CardTitle>Financial Summary</CardTitle><Badge tone="blue">{po.currency}</Badge></CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex justify-between text-sm"><span className="text-muted">Subtotal</span><span className="font-medium tabular-nums text-ink">{formatINR(po.subtotal)}</span></div>
+            <div className="flex justify-between text-sm"><span className="text-muted">GST</span><span className="font-medium tabular-nums text-ink">{formatINR(po.gstAmount)}</span></div>
+            <div className="flex items-baseline justify-between border-t border-line pt-3">
+              <span className="text-sm font-semibold text-ink">Grand Total</span>
+              <span className="text-2xl font-semibold tabular-nums text-brand-ink">{formatINR(po.grandTotal)}</span>
+            </div>
+            <p className="rounded-lg border border-line bg-surface-subtle/60 px-3 py-2 text-xs text-ink-secondary">{po.amountInWords}</p>
+            <p className="text-[11px] text-muted">Tax treatment: {po.taxTreatment ?? "auto"} · Place of supply: {po.placeOfSupplyStateCode ?? "—"}</p>
+            <div className="flex items-center gap-2 border-t border-line pt-3 text-xs text-muted">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-success" /> Calculated server-side using decimal arithmetic.
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader><CardTitle>Line Items</CardTitle><span className="text-xs text-muted">{(latest?.items.length ? latest.items : po.draftItems).length} lines</span></CardHeader>
+        <CardContent className="p-0">
+          <DataTable headers={["#", "Item / Description", "SKU", "Qty", "Unit", "Rate", "Tax%", "Amount", "Term"]}>
+            {(latest?.items.length ? latest.items : po.draftItems).map((i, idx) => (
+              <tr key={idx} className="hover:bg-surface-hover">
+                <td className="px-4 py-3 text-xs text-muted">{i.lineNo}</td>
+                <td className="px-4 py-3 font-medium text-ink">{i.description}</td>
+                <td className="px-4 py-3 font-mono text-xs text-muted">{i.sku ?? "—"}</td>
+                <td className="px-4 py-3 text-right tabular-nums text-ink-secondary">{i.quantity.toString()}</td>
+                <td className="px-4 py-3 text-ink-secondary">{i.unit}</td>
+                <td className="px-4 py-3 text-right tabular-nums text-ink-secondary">{formatINR(i.unitRate)}</td>
+                <td className="px-4 py-3 text-right text-ink-secondary">{i.taxRate.toString()}%</td>
+                <td className="px-4 py-3 text-right font-medium tabular-nums text-ink">{formatINR(i.amount)}</td>
+                <td className="px-4 py-3 text-xs text-muted">{[i.subscriptionStartDate ? formatPoDate(i.subscriptionStartDate) : null, i.subscriptionEndDate ? formatPoDate(i.subscriptionEndDate) : null].filter(Boolean).join(" to ") || i.subscriptionTerm || "—"} · Auto-renew: {i.autoRenew ? "On" : "Off"}</td>
+              </tr>
+            ))}
+          </DataTable>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>Immutable Revisions & Archived PDFs</CardTitle><FileText className="h-4 w-4 text-muted-light" /></CardHeader>
+        <CardContent className="p-0">
+          <DataTable headers={["Revision", "PO Number", "Reason", "Template", "PDF", "SHA-256"]}>
+            {po.revisions.length === 0 ? (
+              <tr><td colSpan={6} className="px-4 py-10 text-center text-sm text-muted">No issued revisions yet. Approve this PO to allocate its official number.</td></tr>
+            ) : po.revisions.map((r) => (
+              <tr key={r.id} className="hover:bg-surface-hover">
+                <td className="px-4 py-3 font-semibold text-ink">{r.revisionLabel}</td>
+                <td className="px-4 py-3 font-mono text-xs text-brand-ink">{r.poNumber}</td>
+                <td className="px-4 py-3 text-xs text-ink-secondary">{r.revisionReason ?? "Initial issue"}</td>
+                <td className="px-4 py-3 text-xs text-muted">{r.templateVersion}</td>
+                <td className="px-4 py-3 text-xs">
+                  {r.document?.status === "READY" ? (
+                    <div className="flex gap-3">
+                      <a href={`/api/documents/${r.document.id}`} className="inline-flex items-center gap-1 font-medium text-brand-ink hover:underline"><Download className="h-3.5 w-3.5" /> Download</a>
+                      <a href={`/api/documents/${r.document.id}?inline=true`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-brand-ink hover:underline"><ExternalLink className="h-3.5 w-3.5" /> View</a>
+                    </div>
+                  ) : <Badge tone="amber">{r.document?.status ?? "PENDING"}</Badge>}
+                </td>
+                <td className="px-4 py-3 font-mono text-[10px] text-muted-light">{r.document?.sha256.slice(0, 16) ?? "—"}…</td>
+              </tr>
+            ))}
+          </DataTable>
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
+          <CardHeader><CardTitle>Attachments</CardTitle><Paperclip className="h-4 w-4 text-muted-light" /></CardHeader>
+          <CardContent className="space-y-2">
+            {attachments.length === 0 ? <p className="text-sm text-muted">No attachments.</p> : attachments.map((a) => (
+              <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-3 text-sm">
+                <a href={`/api/attachments/${a.id}`} className="inline-flex min-w-0 items-center gap-2 font-medium text-brand-ink hover:underline">
+                  <FileText className="h-4 w-4 shrink-0" /><span className="truncate">{a.originalFilename}</span>
+                </a>
+                <span className="font-mono text-[10px] text-muted-light">{a.mimeType} · {a.sha256.slice(0, 12)}…</span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader><CardTitle>Approval & Audit History</CardTitle><History className="h-4 w-4 text-muted-light" /></CardHeader>
+          <CardContent className="space-y-2.5">
+            {po.approvals.length === 0 ? <p className="text-sm text-muted">No approval actions yet.</p> : po.approvals.map((a) => (
+              <div key={a.id} className="flex flex-wrap justify-between gap-2 border-b border-line pb-2 text-xs last:border-0 last:pb-0">
+                <span className="text-ink-secondary"><strong className="text-ink">{a.action}</strong> by {a.actor?.name ?? "system"}{a.comment ? ` — ${a.comment}` : ""}</span>
+                <span className="tabular-nums text-muted-light">{a.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      </div>
     </div>
-  </div>;
+  );
 }

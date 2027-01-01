@@ -2,7 +2,6 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { createHash } from "node:crypto";
-import { NobleCryptoPlugin, ScureBase32Plugin, TOTP } from "otplib";
 import { prisma } from "@/lib/prisma";
 
 const MAX_ATTEMPTS = 5;
@@ -29,12 +28,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       credentials: {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
-        totp: { label: "Two-factor code", type: "text" },
       },
       async authorize(credentials, request) {
         const email = typeof credentials?.email === "string" ? credentials.email.trim().toLowerCase() : "";
         const password = typeof credentials?.password === "string" ? credentials.password : "";
-        const totp = typeof credentials?.totp === "string" ? credentials.totp.trim() : "";
         if (!email || !password) return null;
 
         const ip = getRequestIp(request);
@@ -60,24 +57,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return null;
         }
 
-        if (user.twoFactorEnabled && user.twoFactorSecret) {
-          let valid = false;
-          try {
-            const verifier = new TOTP({
-              secret: user.twoFactorSecret,
-              crypto: new NobleCryptoPlugin(),
-              base32: new ScureBase32Plugin(),
-            });
-            const res = await verifier.verify(totp);
-            valid = res.valid;
-          } catch {
-            valid = false;
-          }
-          if (!valid) {
-            await recordFailedAttempt(key, ip, now, throttle?.attempts ?? 0, user.id);
-            return null;
-          }
-        }
 
         await prisma.loginThrottle.deleteMany({ where: { throttleKey: key } });
         await prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 0, lockedUntil: null, lastLoginAt: now } });

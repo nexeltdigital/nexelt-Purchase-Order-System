@@ -1,5 +1,7 @@
 import { requirePermission, PERMISSIONS } from "@/lib/rbac";
 import { loadPoRows } from "@/lib/page-data";
+import { Alert, PageHeader } from "@/components/ui/primitives";
+import { Info } from "lucide-react";
 import { PoTable } from "@/components/po-table";
 
 export const dynamic = "force-dynamic";
@@ -7,7 +9,11 @@ export const dynamic = "force-dynamic";
 export default async function InternalPoPage() {
   await requirePermission(PERMISSIONS.VIEW);
   const rows = await loadPoRows({ softDeletedAt: null, poType: "INTERNAL_PLACEHOLDER" });
-  return <div className="space-y-3"><div><h1 className="text-2xl font-semibold">Internal Customer PO References</h1>
-    <p className="text-sm text-slate-500">INT-[SRC]-[YY]-[NNNNN] · Internal placeholder reference documents — NOT customer-issued purchase orders.</p></div>
-    <PoTable rows={rows} title="Internal Placeholder POs" /></div>;
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Internal Customer PO References" description="INT-[SRC]-[YY]-[NNNNN] · Internal placeholder reference documents." />
+      <Alert tone="amber"><Info className="h-4 w-4 shrink-0" />These are internal placeholder references — NOT customer-issued purchase orders.</Alert>
+      <PoTable rows={rows} title="Internal Placeholder POs" />
+    </div>
+  );
 }

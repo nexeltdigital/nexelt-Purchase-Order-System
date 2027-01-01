@@ -308,6 +308,8 @@ async function buildSnapshotFromDraft(tx: Tx, poId: string, poNumber: string, re
   lines: PoLineSnapshot[];
   totals: TotalsResult;
   computedLines: LineFinancialResult[];
+  poDate: Date;
+  deliveryDue: Date;
 }> {
   const po = await tx.purchaseOrder.findUniqueOrThrow({
     where: { id: poId },
@@ -388,7 +390,14 @@ async function buildSnapshotFromDraft(tx: Tx, poId: string, poNumber: string, re
     approval,
     notes: po.notes,
   };
-  return { snapshot, lines, totals, computedLines };
+  return {
+    snapshot,
+    lines,
+    totals,
+    computedLines,
+    poDate: po.poDate ?? new Date(),
+    deliveryDue: po.deliveryDue ?? po.poDate ?? new Date(),
+  };
 }
 
 async function persistRevision(
@@ -400,13 +409,13 @@ async function persistRevision(
 ) {
   const revision = await tx.purchaseOrderRevision.create({
     data: {
-      purchaseOrderId: params.poId,
+      purchaseOrder: { connect: { id: params.poId } },
       revisionNo: params.revisionNo,
       revisionLabel: `Rev ${String(params.revisionNo).padStart(2, "0")}`,
       poNumber: params.poNumber,
       poType,
-      poDate: parseBusinessDate(data.snapshot.poDate)!,
-      deliveryDue: parseBusinessDate(data.snapshot.deliveryDue)!,
+      poDate: data.poDate,
+      deliveryDue: data.deliveryDue,
       paymentTerms: data.snapshot.paymentTerms,
       currency: data.snapshot.currency,
       companySnapshot: data.snapshot.company as unknown as Prisma.InputJsonValue,
@@ -418,7 +427,7 @@ async function persistRevision(
       approvalSnapshot: data.snapshot.approval as unknown as Prisma.InputJsonValue,
       templateVersion,
       revisionReason: params.revisionReason,
-      createdById: params.createdById,
+      createdBy: { connect: { id: params.createdById } },
       items: {
         create: data.lines.map((l, index) => ({
           lineNo: l.lineNo,
@@ -445,7 +454,12 @@ async function persistRevision(
     },
   });
   await tx.documentGenerationJob.create({
-    data: { poId: params.poId, revisionId: revision.id, status: "PENDING", attempts: 0 },
+    data: {
+      po: { connect: { id: params.poId } },
+      revision: { connect: { id: revision.id } },
+      status: "PENDING",
+      attempts: 0,
+    },
   });
   return revision;
 }
@@ -649,7 +663,14 @@ export async function createRevision(ctx: AuthContext, poId: string, rawInput: u
       approval,
       notes: input.notes,
     };
-    const data = { snapshot, lines, totals, computedLines };
+    const data = {
+      snapshot,
+      lines,
+      totals,
+      computedLines,
+      poDate: parseBusinessDate(input.poDate)!,
+      deliveryDue: parseBusinessDate(input.deliveryDue)!,
+    };
     const created = await persistRevision(
       tx, { poId, poNumber: po.basePoNumber, revisionNo: nextRevisionNo, revisionReason: reason.trim(), createdById: ctx.id },
       data, po.poType, approval.templateVersion,
