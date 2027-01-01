@@ -27,12 +27,15 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
 
   useEffect(() => {
     if (!open) return;
+    let cancelled=false;
     fetch(`/api/po/${poId}`).then((r) => r.json()).then(({ po }) => {
+      if(cancelled)return;
       setError("");
-      const source = po.draftItems?.length ? po.draftItems : po.revisions?.[0]?.items ?? [];
+      const latest=po.revisions?.[0];
+      const source=latest?.items??po.draftItems??[];
       setBase(po);
-      setPaymentTerms(po.paymentTerms ?? "Net 30");
-      setDeliveryDue(po.poDate ? String(po.poDate).slice(0, 10) : "");
+      setPaymentTerms(latest?.paymentTerms??po.paymentTerms ?? "Net 30");
+      setDeliveryDue(String(latest?.deliveryDue??po.deliveryDue??"").slice(0,10));
       setLines(source.map((i: Record<string, unknown>) => ({
         description: String(i.description ?? ""), sku: String(i.sku ?? ""),
         quantity: String(i.quantity ?? "1"), unit: String(i.unit ?? "Seat"),
@@ -41,7 +44,8 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
         subscriptionEndDate: i.subscriptionEndDate ? String(i.subscriptionEndDate).slice(0, 10) : "",
         subscriptionTerm: String(i.subscriptionTerm ?? "Annual"), autoRenew: Boolean(i.autoRenew),
       })));
-    }).catch(() => setError("Could not load PO details"));
+    }).catch(() => {if(!cancelled)setError("Could not load PO details")});
+    return ()=>{cancelled=true};
   }, [open, poId]);
 
   async function submit() {
@@ -52,7 +56,8 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
       poType: base.poType, customerId: base.customerId, vendorId: base.vendorId,
       customerPoAvailability: (base.customerPoRef as { kind?: string } | null)?.kind ?? "PLACEHOLDER",
       originalPoNumber: (base.customerPoRef as { originalPoNumber?: string | null } | null)?.originalPoNumber ?? null,
-      originalPoDate: null,
+      originalPoDate: (base.customerPoRef as {originalPoDate?:string})?.originalPoDate?.slice(0,10)??null,
+      taxTreatment:base.taxTreatment,placeOfSupplyStateCode:base.placeOfSupplyStateCode,
       placeholderSource: (base.customerPoRef as { sourceCode?: string | null } | null)?.sourceCode ?? null,
       sourceReference: base.sourceReference ?? null,
       poDate: base.poDate ? String(base.poDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
@@ -67,15 +72,16 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
         subscriptionTerm: l.subscriptionTerm || null, autoRenew: l.autoRenew,
       })),
     };
+    try {
     const res = await fetch(`/api/po/${poId}/revision`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reason: reason.trim(), input }),
     });
     const data = await res.json().catch(() => ({}));
-    busyRef.current = false;
-    setBusy(false);
+
     if (!res.ok) { setError(data.error ? `${data.error} ${JSON.stringify(data.issues ?? "")}` : "Revision failed"); return; }
     onOpenChange(false); setReason(""); router.refresh();
+    }catch{setError("Unable to confirm revision. Refresh and check revision history before retrying.")}finally{busyRef.current=false;setBusy(false)}
   }
 
   return (
@@ -107,7 +113,7 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
         </div>
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button size="sm" disabled={busy || !reason.trim()} onClick={submit}>{busy ? "Creating..." : "Create Revision"}</Button>
+          <Button size="sm" disabled={busy || !base || !reason.trim()} onClick={submit}>{busy ? "Creating..." : "Create Revision"}</Button>
         </div>
       </DialogContent>
     </Dialog>

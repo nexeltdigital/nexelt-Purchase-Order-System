@@ -10,8 +10,9 @@ export const dynamic = "force-dynamic";
 export default async function OriginalPoPage() {
   await requirePermission(PERMISSIONS.VIEW);
   const refs = await prisma.customerPOReference.findMany({
+    where:{orders:{some:{softDeletedAt:null}}},
     orderBy: { createdAt: "desc" }, take: 300,
-    include: { customer: { select: { name: true, gstin: true } }, orders: { select: { id: true, basePoNumber: true, status: true }, orderBy: { createdAt: "desc" }, take: 3 }, attachments: true },
+    include: { customer: { select: { name: true, gstin: true } }, orders: { where:{softDeletedAt:null}, select: { id: true, basePoNumber: true, status: true }, orderBy: { createdAt: "desc" }, take: 3 }, attachments: true },
   });
   return (
     <div className="space-y-5">

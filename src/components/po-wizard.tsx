@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2, Save, Send, Calculator, AlertCircle, ShieldCheck, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -52,32 +52,45 @@ function Section({ step, title, description, children }: {
   );
 }
 
-export function PoWizard({ customers, vendors, products, orderActions, enabled }: {
+interface InitialDraft {
+ id:string;poType:"VENDOR"|"INTERNAL_PLACEHOLDER";customerId:string;vendorId:string;availability:"ORIGINAL"|"PLACEHOLDER";
+ originalPoNumber:string;originalPoDate:string;placeholderSource:string;sourceReference:string;poDate:string;deliveryDue:string;
+ paymentTerms:string;currency:string;servicePlatform:string;tenantAccountId:string;orderAction:string;domain:string;taxTreatment:string;
+ placeOfSupplyStateCode:string;notes:string;items:LineItem[];
+}
+const subscribe = () => () => {};
+export function PoWizard({ customers, vendors, products, orderActions, enabled:permitted,initial }: {
+ initial?:InitialDraft;
   customers: CustomerChoice[]; vendors: VendorChoice[]; products: ProductChoice[];
   orderActions: SelectOption[]; enabled: boolean;
 }) {
   const router = useRouter();
+  const hydrated=useSyncExternalStore(subscribe,()=>true,()=>false);
+  const enabled=permitted&&hydrated;
   const savingRef = useRef(false);
-  const [poType, setPoType] = useState<"VENDOR" | "INTERNAL_PLACEHOLDER">("VENDOR");
-  const [customerId, setCustomerId] = useState("");
-  const [vendorId, setVendorId] = useState("");
-  const [availability, setAvailability] = useState<"ORIGINAL" | "PLACEHOLDER">("PLACEHOLDER");
-  const [originalPoNumber, setOriginalPoNumber] = useState("");
-  const [originalPoDate, setOriginalPoDate] = useState("");
-  const [placeholderSource, setPlaceholderSource] = useState("EMAIL");
-  const [sourceReference, setSourceReference] = useState("");
-  const [poDate, setPoDate] = useState(todayIso());
-  const [deliveryDue, setDeliveryDue] = useState(plusDays(2));
-  const [paymentTerms, setPaymentTerms] = useState("Net 30");
-  const [currency] = useState("INR");
-  const [servicePlatform, setServicePlatform] = useState("");
-  const [tenantAccountId, setTenantAccountId] = useState("");
-  const [orderAction, setOrderAction] = useState("");
-  const [domain, setDomain] = useState("");
-  const [taxTreatment, setTaxTreatment] = useState("");
-  const [placeOfSupplyStateCode, setPlaceOfSupplyStateCode] = useState("");
-  const [notes, setNotes] = useState("");
-  const [items, setItems] = useState<LineItem[]>([emptyLine(1)]);
+  const [poType, setPoType] = useState<"VENDOR" | "INTERNAL_PLACEHOLDER">(initial?.poType ?? "VENDOR");
+  const [customerId, setCustomerId] = useState(initial?.customerId ?? "");
+  const [vendorId, setVendorId] = useState(initial?.vendorId ?? "");
+  const [availability, setAvailability] = useState<"ORIGINAL" | "PLACEHOLDER">(initial?.availability ?? "PLACEHOLDER");
+  const [originalPoNumber, setOriginalPoNumber] = useState(initial?.originalPoNumber ?? "");
+  const [originalPoDate, setOriginalPoDate] = useState(initial?.originalPoDate ?? "");
+  const [placeholderSource, setPlaceholderSource] = useState(initial?.placeholderSource ?? "EMAIL");
+  const [sourceReference, setSourceReference] = useState(initial?.sourceReference ?? "");
+  const [poDate, setPoDate] = useState(initial?.poDate ?? todayIso());
+  const [deliveryDue, setDeliveryDue] = useState(initial?.deliveryDue ?? plusDays(2));
+  const [paymentTerms, setPaymentTerms] = useState(initial?.paymentTerms ?? "Net 30");
+  const currency=initial?.currency??"INR";
+  const draftId=useRef(initial?.id);
+  const [calcError,setCalcError]=useState("");
+  const [invalid,setInvalid]=useState<Record<string,string>>({});
+  const [servicePlatform, setServicePlatform] = useState(initial?.servicePlatform ?? "");
+  const [tenantAccountId, setTenantAccountId] = useState(initial?.tenantAccountId ?? "");
+  const [orderAction, setOrderAction] = useState(initial?.orderAction ?? "");
+  const [domain, setDomain] = useState(initial?.domain ?? "");
+  const [taxTreatment, setTaxTreatment] = useState(initial?.taxTreatment ?? "");
+  const [placeOfSupplyStateCode, setPlaceOfSupplyStateCode] = useState(initial?.placeOfSupplyStateCode ?? "");
+  const [notes, setNotes] = useState(initial?.notes ?? "");
+  const [items, setItems] = useState<LineItem[]>(initial?.items ?? [emptyLine(1)]);
   const [totals, setTotals] = useState<TotalsResult | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -90,21 +103,23 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
     setCustomerId(id);
     const chosen = customers.find((c) => c.value === id);
     if (!chosen) return;
-    if (!placeOfSupplyStateCode) setPlaceOfSupplyStateCode(chosen.stateCode ?? "");
-    if (!tenantAccountId && chosen.tenantAccountId) setTenantAccountId(chosen.tenantAccountId);
-    if (!domain && chosen.domain) setDomain(chosen.domain);
+    setPlaceOfSupplyStateCode(chosen.stateCode ?? "");
+    setTenantAccountId(chosen.tenantAccountId??"");
+    setDomain(chosen.domain??"");
   }
 
   useEffect(() => {
     let cancelled = false;
     const timer = setTimeout(async () => {
+      setTotals(null);setCalcError("");
+      if(items.some(i=>i.description.trim().length<2))return;
       try {
         const res = await fetch("/api/po/calculate", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ taxTreatment: taxTreatment || undefined, items }),
+          body: JSON.stringify({ taxTreatment: taxTreatment || undefined, items:items.map(({quantity,unitRate,taxRate})=>({quantity,unitRate,taxRate})) }),
         });
-        if (res.ok && !cancelled) setTotals(await res.json());
-      } catch { /* totals shown after server save */ }
+        if(!res.ok)throw new Error();const data=await res.json();if(!cancelled)setTotals(data.totals);
+      } catch { if(!cancelled)setCalcError("Check quantities, rates and tax percentages. Totals unavailable.") }
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [items, taxTreatment]);
@@ -115,7 +130,7 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
 
   function applyProduct(index: number, sku: string) {
     const p = products.find((x) => x.sku === sku);
-    if (!p) return;
+    if (!p) {updateLine(index,{sku:""});return;}
     updateLine(index, {
       description: p.label, sku: p.sku ?? "", unit: p.unit ?? "Seat",
       unitRate: p.rate ?? "0.00", taxRate: p.taxRate ?? "18.00",
@@ -132,7 +147,7 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
       originalPoNumber: availability === "ORIGINAL" ? originalPoNumber : null,
       originalPoDate: availability === "ORIGINAL" && originalPoDate ? originalPoDate : null,
       placeholderSource: availability === "PLACEHOLDER" ? placeholderSource : null,
-      sourceReference: sourceReference || null,
+      sourceReference: availability==="PLACEHOLDER" ? sourceReference || null : null,
       poDate, deliveryDue, paymentTerms, currency,
       servicePlatform: servicePlatform || null,
       tenantAccountId: tenantAccountId || null,
@@ -154,31 +169,40 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
 
   async function save(submit: boolean) {
     if (savingRef.current || busy || !enabled) return;
+    const errors:Record<string,string>={};
+    if(!customer)errors.customer="Select an active customer.";
+    if(poType==="VENDOR"&&!vendor)errors.vendor="Select an active vendor.";
+    if(availability==="ORIGINAL"&&!originalPoNumber.trim())errors.reference="Enter the original PO number.";
+    items.forEach((item,i)=>{if(item.description.trim().length<2)errors[i]="Enter a description of at least two characters."});
+    setInvalid(errors);
+    if(Object.keys(errors).length){setError("Complete the required fields.");window.scrollTo({top:0});return}
     savingRef.current = true;
     setError("");
     setBusy(true);
     try {
-      const res = await fetch("/api/po", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+      const res = await fetch(draftId.current?"/api/po/"+draftId.current:"/api/po", {
+        method: draftId.current?"PUT":"POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(buildPayload()),
       });
       const data = await res.json();
-      if (!res.ok) { setError(data.error ? `${data.error}: ${JSON.stringify(data.issues ?? "")}` : "Could not save"); return; }
-      if (customerPoAttachment) {
+      if (!res.ok) {setError(data.issues?.map((issue:{path:string[];message:string})=>issue.path.join(" ")+" — "+issue.message).join(", ")||data.error||"Could not save draft.");return}
+      draftId.current=data.id;
+      if (availability==="ORIGINAL" && customerPoAttachment) {
         const form = new FormData();
         form.set("file", customerPoAttachment);
         form.set("purchaseOrderId", data.id);
         form.set("kind", "ORIGINAL_CUSTOMER_PO");
-        await fetch("/api/attachments", { method: "POST", body: form });
+        const upload=await fetch("/api/attachments", { method: "POST", body: form });
+        if(!upload.ok){setError("Draft saved. Attachment failed. "+((await upload.json()).error??"Select a valid file and retry."));return}
+        setCustomerPoAttachment(null);
       }
       if (submit) {
         const sub = await fetch(`/api/po/${data.id}/submit`, { method: "POST" });
-        if (!sub.ok) { setError("Draft saved, but submission failed"); router.push(`/purchase-orders/${data.id}`); return; }
+        if (!sub.ok) { setError("Draft saved. Submission failed. "+((await sub.json()).error??"Try again.")); return; }
       }
-      router.push(`/purchase-orders/${data.id}`);
-      router.refresh();
+      router.replace(`/purchase-orders/${data.id}?saved=${submit?"submitted":"draft"}`);
     } catch {
-      setError("Network error while saving");
+      setError("Unable to confirm the save. Check the draft list before retrying.");
     } finally {
       savingRef.current = false;
       setBusy(false);
@@ -189,7 +213,7 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">Create Purchase Order</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">{initial?"Edit Draft":"Create Purchase Order"}</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted">
             Official PO numbers are allocated server-side only upon Master Admin approval. Drafts carry no official number.
           </p>
@@ -197,7 +221,7 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
         <Badge tone="amber">DRAFT · UNASSIGNED NUMBER</Badge>
       </div>
 
-      {!enabled && <Alert tone="amber"><AlertCircle className="h-4 w-4 shrink-0" />Your role does not permit creating purchase orders.</Alert>}
+      {!permitted && <Alert tone="amber"><AlertCircle className="h-4 w-4 shrink-0" />Your role does not permit creating purchase orders.</Alert>}
       {error && <Alert tone="red"><AlertCircle className="h-4 w-4 shrink-0" />{error}</Alert>}
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(300px,3fr)]">
@@ -211,8 +235,8 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
                 </Select>
                 <p className="mt-1.5 text-xs text-muted">PO number will be generated automatically upon approval.</p>
               </div>
-              <div><Label>End Customer *</Label><SearchableSelect options={customers} value={customerId} onChange={selectCustomer} placeholder="Search customer..." disabled={!enabled} /></div>
-              {poType === "VENDOR" && <div><Label>Vendor / Distributor *</Label><SearchableSelect options={vendors} value={vendorId} onChange={setVendorId} placeholder="Search vendor..." disabled={!enabled} /></div>}
+              <div><Label>End Customer *</Label><SearchableSelect options={customers} value={customerId} onChange={selectCustomer} placeholder="Search customer..." disabled={!enabled} /><p className="text-xs text-danger">{invalid.customer}</p></div>
+              {poType === "VENDOR" && <div><Label>Vendor / Distributor *</Label><SearchableSelect options={vendors} value={vendorId} onChange={setVendorId} placeholder="Search vendor..." disabled={!enabled} /><p className="text-xs text-danger">{invalid.vendor}</p></div>}
               <div><Label htmlFor="pos-code">Place of Supply (State Code)</Label>
                 <Input id="pos-code" value={placeOfSupplyStateCode} onChange={(e) => setPlaceOfSupplyStateCode(e.target.value)} placeholder="e.g. 24" maxLength={2} disabled={!enabled} /></div>
               <div><Label htmlFor="tax-treatment">Tax Treatment</Label>
@@ -233,13 +257,13 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
           <Section step="2" title="Customer PO Reference" description="Link the original customer PO or generate an internal placeholder.">
             <div className="grid gap-4 sm:grid-cols-2">
               <div><Label htmlFor="availability">Customer PO Availability</Label>
-                <Select id="availability" value={availability} onChange={(e) => setAvailability(e.target.value as typeof availability)} disabled={!enabled}>
+                <Select id="availability" value={availability} onChange={(e) => {setAvailability(e.target.value as typeof availability);setCustomerPoAttachment(null)}} disabled={!enabled}>
                   <option value="ORIGINAL">Original customer PO available</option>
                   <option value="PLACEHOLDER">Placeholder internal reference required</option>
                 </Select></div>
               {availability === "ORIGINAL" ? <>
-                <div><Label htmlFor="orig-po">Original Customer PO Number *</Label><Input id="orig-po" value={originalPoNumber} onChange={(e) => setOriginalPoNumber(e.target.value)} placeholder="Customer's PO reference" disabled={!enabled} /></div>
-                <div><Label htmlFor="orig-date">Original PO Date</Label><Input id="orig-date" type="date" value={originalPoDate} onChange={(e) => setOriginalPoDate(e.target.value)} disabled={!enabled} /></div>
+                <div><Label htmlFor="orig-po">Original Customer PO Number *</Label><Input id="orig-po" value={originalPoNumber} onChange={(e) => setOriginalPoNumber(e.target.value)} placeholder="Customer's PO reference" disabled={!enabled} /><p className="text-xs text-danger">{invalid.reference}</p></div>
+                <div><Label htmlFor="orig-date">Original PO Date</Label><Input key="original-date" id="orig-date" type="date" value={originalPoDate} onChange={(e) => setOriginalPoDate(e.target.value)} disabled={!enabled} /></div>
                 <div><Label htmlFor="orig-file">Upload Original Customer PO (PDF/JPG/PNG)</Label>
                   <Input id="orig-file" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setCustomerPoAttachment(e.target.files?.[0] ?? null)} disabled={!enabled} /></div>
               </> : <>
@@ -250,7 +274,7 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
                     <option value="SO">SO — INT-SO-[YY]-[NNNNN]</option>
                   </Select></div>
                 <div><Label htmlFor="source-ref">Source Reference (Email ID / Renewal / SO)</Label>
-                  <Input id="source-ref" value={sourceReference} onChange={(e) => setSourceReference(e.target.value)} placeholder="Optional traceability reference" disabled={!enabled} /></div>
+                  <Input key="source-reference" id="source-ref" value={sourceReference} onChange={(e) => setSourceReference(e.target.value)} placeholder="Optional traceability reference" disabled={!enabled} /></div>
               </>}
             </div>
           </Section>
@@ -294,11 +318,11 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
                     )}
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <div className="lg:col-span-2"><Label>Item / Description *</Label><Input value={line.description} onChange={(e) => updateLine(idx, { description: e.target.value })} placeholder="Microsoft 365 Business Standard (domain.com)" disabled={!enabled} /></div>
-                    <div><Label>Product / SKU</Label><Select value={line.sku} onChange={(e) => applyProduct(idx, e.target.value)} disabled={!enabled}>
+                    <div className="lg:col-span-2"><Label>Item / Description *</Label><Input value={line.description} onChange={(e) => updateLine(idx, { description: e.target.value })} placeholder="Microsoft 365 Business Standard (domain.com)" disabled={!enabled} /><p className="text-xs text-danger">{invalid[idx]}</p></div>
+                    <div><Label htmlFor={`sku-${idx}`}>Product / SKU</Label><Select id={`sku-${idx}`} value={line.sku} onChange={(e) => applyProduct(idx, e.target.value)} disabled={!enabled}>
                       <option value="">Custom SKU</option>{products.map((p) => <option key={p.sku} value={p.sku}>{p.sku} — {p.label}</option>)}
                     </Select></div>
-                    <div><Label>SKU Code</Label><Input value={line.sku} onChange={(e) => updateLine(idx, { sku: e.target.value })} disabled={!enabled} /></div>
+                    <div><Label>SKU Code</Label><Input aria-label="SKU Code" value={line.sku} onChange={(e) => updateLine(idx, { sku: e.target.value })} disabled={!enabled} /></div>
                     <div><Label>Quantity *</Label><Input value={line.quantity} onChange={(e) => updateLine(idx, { quantity: e.target.value })} inputMode="decimal" disabled={!enabled} /></div>
                     <div><Label>Unit</Label><Input value={line.unit} onChange={(e) => updateLine(idx, { unit: e.target.value })} disabled={!enabled} /></div>
                     <div><Label>Unit Rate (INR) *</Label><Input value={line.unitRate} onChange={(e) => updateLine(idx, { unitRate: e.target.value })} inputMode="decimal" disabled={!enabled} /></div>
@@ -336,6 +360,8 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
                 <p className="pt-1 text-xs leading-5 text-muted">{totals?.amountInWords ?? ""}</p>
               </div>
 
+              {calcError&&<Alert tone="red">{calcError}</Alert>}
+              {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
               <div className="space-y-2 border-t border-line pt-4">
                 <Button className="w-full" onClick={() => save(true)} disabled={busy || !enabled}>
                   <Send className="h-4 w-4" /> {busy ? "Working..." : "Save & Submit for Approval"}
@@ -343,6 +369,7 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
                 <Button variant="outline" className="w-full" onClick={() => save(false)} disabled={busy || !enabled}>
                   <Save className="h-4 w-4" /> Save Draft
                 </Button>
+                <Button variant="ghost" disabled={busy} onClick={()=>router.push(initial?"/purchase-orders/"+initial.id:"/purchase-orders")}>Cancel</Button>
               </div>
 
               <div className="rounded-lg border border-line bg-surface-subtle/60 p-3 text-xs text-muted space-y-2">

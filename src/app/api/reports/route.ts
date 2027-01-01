@@ -24,8 +24,12 @@ export async function GET(request: Request) {
     } else if (type === "cancelled") {
       where.status = "CANCELLED";
     }
-    const from = sp.get("from");
-    const to = sp.get("to");
+    if(!["monthly","yearly","vendor","customer","internal","gst","cancelled","revisions"].includes(type)||!["csv","xlsx"].includes(format))return NextResponse.json({error:"Invalid report or format"},{status:400});
+    if(type==="revisions")where.currentRevisionNo={gt:1};
+    const now=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+    const start=type==="monthly"?now.slice(0,7)+"-01":type==="yearly"?now.slice(0,4)+"-01-01":null;
+    const from = sp.get("from")??start;
+    const to = sp.get("to")??(start?now:null);
     if (from || to) {
       where.poDate = { ...(from ? { gte: new Date(`${from}T00:00:00.000Z`) } : {}), ...(to ? { lte: new Date(`${to}T23:59:59.999Z`) } : {}) };
     }
@@ -33,7 +37,7 @@ export async function GET(request: Request) {
     if (sp.get("customerId")) where.customerId = sp.get("customerId")!;
 
     const orders = await prisma.purchaseOrder.findMany({
-      where, orderBy: { poDate: "desc" }, take: 2000,
+      where, orderBy: type==="customer"?[{customer:{name:"asc"}},{poDate:"desc"}]:{ poDate: "desc" },
       include: {
         customer: { select: { name: true } }, vendor: { select: { name: true } },
         customerPoRef: { select: { originalPoNumber: true, placeholderPoNumber: true } },

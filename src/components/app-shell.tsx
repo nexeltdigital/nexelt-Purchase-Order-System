@@ -13,6 +13,15 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 
+async function logout() {
+  try {
+    await signOut({ redirect: false, redirectTo: "/login" });
+    window.location.assign("/login");
+  } catch {
+    window.alert("Unable to confirm sign out. Check your connection and try again.");
+  }
+}
+
 interface NavItem { label: string; href: string; icon: React.ComponentType<{ className?: string }>; adminOnly?: boolean; staffOrAdmin?: boolean }
 const NAV: Array<{ title?: string; items: NavItem[] }> = [
   { items: [{ label: "Dashboard", href: "/", icon: LayoutDashboard }] },
@@ -145,7 +154,7 @@ export function AppShell({ user, children }: { user: { name: string; email: stri
             <p className="truncate text-xs font-semibold text-ink">{user.name}</p>
             <p className="truncate text-[11px] text-muted">{user.roles.join(", ") || "User"}</p>
           </div>
-          <button onClick={() => signOut({ callbackUrl: "/login" })} className="rounded-md p-1.5 text-muted hover:bg-surface hover:text-danger" title="Sign out" aria-label="Sign out">
+          <button onClick={() => logout()} className="rounded-md p-1.5 text-muted hover:bg-surface hover:text-danger" title="Sign out" aria-label="Sign out">
             <LogOut className="h-4 w-4" />
           </button>
         </div>
@@ -208,7 +217,7 @@ export function AppShell({ user, children }: { user: { name: string; email: stri
                     <p className="mt-1 text-[10px] font-medium uppercase tracking-wide text-brand-ink">{user.roles.join(", ") || "User"}</p>
                   </div>
                   <DropdownMenu.Item asChild>
-                    <button onClick={() => signOut({ callbackUrl: "/login" })} className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-danger-ink outline-none hover:bg-danger-soft">
+                    <button onClick={() => logout()} className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-danger-ink outline-none hover:bg-danger-soft">
                       <LogOut className="h-4 w-4" /> Sign out
                     </button>
                   </DropdownMenu.Item>

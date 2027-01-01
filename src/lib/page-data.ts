@@ -7,7 +7,6 @@ export async function loadPoRows(where: Prisma.PurchaseOrderWhereInput = {}): Pr
   const rows = await prisma.purchaseOrder.findMany({
     where,
     orderBy: { createdAt: "desc" },
-    take: 500,
     include: {
       customer: { select: { name: true } },
       vendor: { select: { name: true } },

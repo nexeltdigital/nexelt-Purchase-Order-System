@@ -1,104 +1,178 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requirePermission, PERMISSIONS, type PermissionCode } from "@/lib/rbac";
+import { requirePermission, PERMISSIONS } from "@/lib/rbac";
 import { apiError, assertSameOrigin } from "@/lib/api";
 import { customerSchema, vendorSchema, productSchema } from "@/lib/validation";
 import { logAudit, requestMeta } from "@/lib/audit";
+import { listOptions, statusChange, statusFields } from "@/lib/master-status";
 
-type Entity = "customers" | "vendors" | "products";
-const PERM: Record<Entity, PermissionCode> = {
+const master = z.enum(["customers", "vendors", "products"]);
+const perm = {
   customers: PERMISSIONS.MANAGE_CUSTOMERS,
   vendors: PERMISSIONS.MANAGE_VENDORS,
   products: PERMISSIONS.MANAGE_PRODUCTS,
 };
+type Context = { params: Promise<{ entity: string }> };
 
-export async function GET(request: Request, context: { params: Promise<{ entity: string }> }) {
+export async function GET(request: Request, { params }: Context) {
   try {
     await requirePermission(PERMISSIONS.VIEW);
-    const { entity } = await context.params;
-    const q = new URL(request.url).searchParams.get("q")?.trim();
-    const where = q ? { OR: [{ name: { contains: q } }, { customerCode: { contains: q } }, { vendorCode: { contains: q } }, { sku: { contains: q } }] } : {};
-    if (entity === "customers") return NextResponse.json({ items: await prisma.customer.findMany({ where, orderBy: { name: "asc" }, take: 300 }) });
-    if (entity === "vendors") return NextResponse.json({ items: await prisma.vendor.findMany({ where, orderBy: { name: "asc" }, take: 300 }) });
-    if (entity === "products") return NextResponse.json({ items: await prisma.product.findMany({ where, orderBy: { name: "asc" }, take: 300 }) });
-    if (entity === "order-actions") return NextResponse.json({ items: await prisma.orderAction.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } }) });
-    return NextResponse.json({ error: "Unknown master" }, { status: 404 });
-  } catch (error) {
-    return apiError(error);
-  }
-}
-
-export async function POST(request: Request, context: { params: Promise<{ entity: string }> }) {
-  try {
-    assertSameOrigin(request);
-    const { entity } = await context.params as { entity: Entity };
-    const ctx = await requirePermission(PERM[entity]);
-    const body = await request.json();
-    let created: { id: string };
+    const { entity } = await params;
+    if (entity === "order-actions")
+      return NextResponse.json({
+        items: await prisma.orderAction.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } }),
+      });
+    const { q, filter, paging } = listOptions(request);
+    const contains = { contains: q };
     if (entity === "customers") {
-      const payload = { ...body };
-      if (!payload.customerCode) {
-        payload.customerCode = `CUST${Date.now().toString().slice(-8)}`;
-      }
-      const data = customerSchema.parse(payload);
-      created = await prisma.customer.create({ data: { ...data, createdById: ctx.id, updatedById: ctx.id } });
-    } else if (entity === "vendors") {
-      const payload = { ...body };
-      if (!payload.vendorCode) {
-        payload.vendorCode = `V${Date.now().toString().slice(-7)}`;
-      }
-      const data = vendorSchema.parse(payload);
-      created = await prisma.vendor.create({ data: { ...data, createdById: ctx.id, updatedById: ctx.id } });
-    } else if (entity === "products") {
-      const data = productSchema.parse(body);
-      created = await prisma.product.create({ data: { ...data, createdById: ctx.id, updatedById: ctx.id } });
-    } else {
-      return NextResponse.json({ error: "Unknown master" }, { status: 404 });
-    }
-    await logAudit({ actorId: ctx.id, action: `${entity.toUpperCase()}_CREATED`, entityType: entity, entityId: created.id, ...requestMeta(request) });
-    return NextResponse.json(created, { status: 201 });
-  } catch (error) {
-    return apiError(error);
-  }
-}
-
-/** Deactivation only — no hard deletes on masters referenced by historical POs. */
-export async function PUT(request: Request, context: { params: Promise<{ entity: string }> }) {
-  try {
-    assertSameOrigin(request);
-    const { entity } = await context.params as { entity: Entity };
-    const ctx = await requirePermission(PERM[entity]);
-    const body = await request.json();
-    const id = String(body.id ?? "");
-    if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
-    if (body.action === "deactivate") {
-      if (entity === "customers") await prisma.customer.update({ where: { id }, data: { isActive: false, deactivatedAt: new Date(), updatedById: ctx.id } });
-      else if (entity === "vendors") await prisma.vendor.update({ where: { id }, data: { isActive: false, deactivatedAt: new Date(), updatedById: ctx.id } });
-      else if (entity === "products") await prisma.product.update({ where: { id }, data: { isActive: false, archivedAt: new Date(), updatedById: ctx.id } });
-      await logAudit({ actorId: ctx.id, action: `${entity.toUpperCase()}_DEACTIVATED`, entityType: entity, entityId: id, ...requestMeta(request) });
-      return NextResponse.json({ id, isActive: false });
-    }
-    if (entity === "customers") {
-      const data = customerSchema.omit({ customerCode: true }).parse(body);
-      const updated = await prisma.customer.update({ where: { id }, data: { ...data, updatedById: ctx.id } });
-      await logAudit({ actorId: ctx.id, action: "CUSTOMER_UPDATED", entityType: entity, entityId: id, ...requestMeta(request) });
-      return NextResponse.json(updated);
+      const where = {
+        ...filter,
+        OR: [
+          { name: contains },
+          { customerCode: contains },
+          { gstin: contains },
+          { billingEmail: contains },
+          { city: contains },
+        ],
+      };
+      const [items, total] = await Promise.all([
+        prisma.customer.findMany({ where, ...paging }),
+        prisma.customer.count({ where }),
+      ]);
+      return NextResponse.json({ items, total });
     }
     if (entity === "vendors") {
-      // Changing vendorCode never changes existing issued PO numbers (snapshot + basePoNumber immutable).
-      const data = vendorSchema.omit({ vendorCode: true }).parse(body);
-      const updated = await prisma.vendor.update({ where: { id }, data: { ...data, updatedById: ctx.id } });
-      await logAudit({ actorId: ctx.id, action: "VENDOR_UPDATED", entityType: entity, entityId: id, ...requestMeta(request) });
-      return NextResponse.json(updated);
+      const where = {
+        ...filter,
+        OR: [
+          { name: contains },
+          { vendorCode: contains },
+          { gstin: contains },
+          { email: contains },
+          { city: contains },
+        ],
+      };
+      const [items, total] = await Promise.all([
+        prisma.vendor.findMany({ where, ...paging }),
+        prisma.vendor.count({ where }),
+      ]);
+      return NextResponse.json({ items, total });
     }
     if (entity === "products") {
-      const data = productSchema.parse(body);
-      const updated = await prisma.product.update({ where: { id }, data: { ...data, updatedById: ctx.id } });
-      await logAudit({ actorId: ctx.id, action: "PRODUCT_UPDATED", entityType: entity, entityId: id, ...requestMeta(request) });
-      return NextResponse.json(updated);
+      const where = { ...filter, OR: [{ name: contains }, { sku: contains }, { servicePlatform: contains }] };
+      const [items, total] = await Promise.all([
+        prisma.product.findMany({ where, ...paging }),
+        prisma.product.count({ where }),
+      ]);
+      return NextResponse.json({ items, total });
     }
     return NextResponse.json({ error: "Unknown master" }, { status: 404 });
   } catch (error) {
     return apiError(error);
   }
+}
+
+const customer = customerSchema.extend({
+  customerCode: customerSchema.shape.customerCode.default(() => "CUST" + randomCode()),
+});
+const vendor = vendorSchema.extend({
+  vendorCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9]{2,16}$/, "Use 2 to 16 letters or digits")
+    .default(() => "V" + randomCode()),
+});
+const product = productSchema.extend({
+  sku: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9_-]{2,64}$/, "Use 2 to 64 letters, digits, underscores or hyphens"),
+  defaultPurchaseRate: z
+    .string()
+    .trim()
+    .regex(/^\d{1,12}(\.\d{1,2})?$/, "Enter up to 12 digits and 2 decimals")
+    .default("0.00"),
+});
+function randomCode() {
+  return crypto.randomUUID().replaceAll("-", "").slice(0, 14).toUpperCase();
+}
+
+async function mutate(request: Request, { params }: Context, create: boolean) {
+  try {
+    assertSameOrigin(request);
+    const entity = master.parse((await params).entity);
+    const ctx = await requirePermission(perm[entity]);
+    const body = z.record(z.string(), z.unknown()).parse(await request.json());
+    const by = { updatedById: ctx.id };
+    const record = await prisma.$transaction(async (tx) => {
+      async function save() {
+        if (create) {
+          const authors = { ...by, createdById: ctx.id };
+          if (entity === "products") return tx.product.create({ data: { ...product.parse(body), ...authors } });
+          if (entity === "vendors") {
+            const data = vendor.parse(body);
+            return tx.vendor.create({
+              data: { ...data, ...authors, deactivatedAt: data.isActive ? null : new Date() },
+            });
+          }
+          const data = customer.parse(body);
+          return tx.customer.create({
+            data: { ...data, ...authors, deactivatedAt: data.isActive ? null : new Date() },
+          });
+        }
+        const id = z.uuid().parse(body.id);
+        if ("action" in body) {
+          const { action } = statusChange.parse(body);
+          const where = { id, archivedAt: action === "restore" ? { not: null } : null };
+          const data = { ...by, ...statusFields(action) };
+          if (entity === "products") return tx.product.update({ where, data });
+          const changes = { ...data, deactivatedAt: data.isActive ? null : new Date() };
+          return entity === "customers"
+            ? tx.customer.update({ where, data: changes })
+            : tx.vendor.update({ where, data: changes });
+        }
+        const where = { id, archivedAt: null };
+        const fields = { ...body };
+        delete fields.id;
+        if (entity === "products")
+          return tx.product.update({ where, data: { ...product.omit({ isActive: true }).parse(fields), ...by } });
+        if (entity === "customers")
+          return tx.customer.update({
+            where,
+            data: { ...customer.omit({ customerCode: true, isActive: true }).parse(fields), ...by },
+          });
+        return tx.vendor.update({
+          where,
+          data: { ...vendor.omit({ vendorCode: true, isActive: true }).parse(fields), ...by },
+        });
+      }
+      const row = await save();
+      const event = create ? "CREATED" : body.action ? String(body.action).toUpperCase() + "D" : "UPDATED";
+      await logAudit(
+        {
+          actorId: ctx.id,
+          action: entity.toUpperCase() + "_" + event,
+          entityType: entity,
+          entityId: row.id,
+          newValues: { name: row.name, isActive: row.isActive },
+          ...requestMeta(request),
+        },
+        tx,
+      );
+      return row;
+    });
+    return NextResponse.json(record, { status: create ? 201 : 200 });
+  } catch (error) {
+    return apiError(error);
+  }
+}
+
+export function POST(request: Request, context: Context) {
+  return mutate(request, context, true);
+}
+export function PUT(request: Request, context: Context) {
+  return mutate(request, context, false);
 }

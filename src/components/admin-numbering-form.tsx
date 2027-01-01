@@ -18,14 +18,17 @@ export function AdminNumberingForm({ initialVendorStart, initialInternalStart, s
 
   async function save() {
     setError(""); setMessage(""); setBusy(true);
+    if([vendorStart, internalStart].some(v=> !/^\d{1,5}$/.test(v))){setBusy(false);setError("Enter a whole number from 0 to 99999 in each field.");return}
+    try {
     const res = await fetch("/api/admin/settings?section=numbering", {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ section: "numbering", data: { vendorStartValue: Number(vendorStart), internalStartValue: Number(internalStart) } }),
     });
     const d = await res.json().catch(() => ({}));
-    setBusy(false);
+
     if (!res.ok) setError(d.error ?? "Could not save");
     else setMessage(d.warning ?? "Saved");
+    } catch {setError("Unable to confirm settings. Reload before retrying.")} finally {setBusy(false)}
   }
 
   return (
@@ -39,10 +42,10 @@ export function AdminNumberingForm({ initialVendorStart, initialInternalStart, s
             Configurable starting point for a fresh sequence year (default 0 gives first number 00001). Start values apply only before any number has been allocated in that year; counters are never reset or decreased.
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
-            <div><Label htmlFor="vendor-start">Vendor sequence start (last used)</Label><Input id="vendor-start" type="number" min={0} max={99999} value={vendorStart} onChange={(e) => setVendorStart(e.target.value)} /></div>
-            <div><Label htmlFor="internal-start">Internal sequence start (last used)</Label><Input id="internal-start" type="number" min={0} max={99999} value={internalStart} onChange={(e) => setInternalStart(e.target.value)} /></div>
+            <div><Label htmlFor="vendor-start">Vendor first sequence value (0 starts at 1)</Label><Input id="vendor-start" type="number" min={0} max={99999} value={vendorStart} onChange={(e) => setVendorStart(e.target.value)} /></div>
+            <div><Label htmlFor="internal-start">Internal first sequence value (0 starts at 1)</Label><Input id="internal-start" type="number" min={0} max={99999} value={internalStart} onChange={(e) => setInternalStart(e.target.value)} /></div>
           </div>
-          <Button size="sm" onClick={save} disabled={busy}>{busy ? "Saving..." : "Save Settings"}</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={()=>window.location.reload()}>Cancel</Button> <Button size="sm" onClick={save} disabled={busy}>{busy ? "Saving..." : "Save Settings"}</Button>
         </CardContent>
       </Card>
       <Card>

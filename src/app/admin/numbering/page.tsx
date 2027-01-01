@@ -6,7 +6,7 @@ import { AdminNumberingForm } from "@/components/admin-numbering-form";
 export const dynamic = "force-dynamic";
 
 export default async function AdminNumberingPage() {
-  await requirePermission(PERMISSIONS.VIEW);
+  await requirePermission(PERMISSIONS.MANAGE_NUMBERING);
   const [settings, sequences] = await Promise.all([
     prisma.systemSetting.findMany({ where: { key: { startsWith: "po_numbering." } } }),
     prisma.numberSequence.findMany({ orderBy: [{ year: "desc" }, { family: "asc" }] }),

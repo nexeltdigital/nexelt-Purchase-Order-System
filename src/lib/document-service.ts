@@ -44,7 +44,7 @@ export async function generateRevisionPdf(revisionId: string, actorId?: string) 
     }
     const pdf = await renderPoPdf(snapshot, { logoBuffer });
     const filename = `${snapshot.poNumber.replace(/[^A-Za-z0-9_-]/g, "_")}_${revision.revisionLabel.replace(/\s+/g, "")}.pdf`;
-    const key = `po/${revision.purchaseOrderId}/${revision.revisionLabel.replace(/\s+/g, "")}/${filename}`;
+    const key = `po/${revision.purchaseOrderId}/${revision.revisionLabel.replace(/\s+/g, "")}/${crypto.randomUUID()}-${filename}`;
     const stored = await putPrivateObject({ key, body: pdf, contentType: "application/pdf" });
 
     const doc = existing
@@ -66,19 +66,9 @@ export async function generateRevisionPdf(revisionId: string, actorId?: string) 
     await logAudit({ actorId: actorId ?? null, action: "PO_PDF_GENERATED", entityType: "PurchaseOrderDocument", entityId: doc.id, newValues: { revisionId, sha256: stored.sha256, byteSize: stored.byteSize } });
     return doc;
   } catch (error) {
-    const message = error instanceof Error ? error.message.slice(0, 500) : "PDF generation failed";
+    const message = "PDF generation failed. Check private storage and template configuration.";
     await prisma.documentGenerationJob.update({ where: { id: job.id }, data: { status: "FAILED", lastError: message } });
-    if (existing) {
-      await prisma.purchaseOrderDocument.update({ where: { id: existing.id }, data: { status: "FAILED", lastError: message, attempts: { increment: 1 } } });
-    } else {
-      await prisma.purchaseOrderDocument.create({
-        data: {
-          purchaseOrderId: revision.purchaseOrderId, revisionId, kind: "ISSUED_PDF", status: "FAILED",
-          storageKey: `pending/${revisionId}.pdf`, filename: `${revision.poNumber}.pdf`,
-          byteSize: 0, sha256: "0".repeat(64), templateVersion: revision.templateVersion, lastError: message,
-        },
-      });
-    }
+    // Failed jobs are retryable. Never insert a placeholder checksum into the immutable document table.
     await logAudit({ actorId: actorId ?? null, action: "PO_PDF_GENERATION_FAILED", entityType: "PurchaseOrderRevision", entityId: revisionId, newValues: { error: message } });
     throw error;
   }

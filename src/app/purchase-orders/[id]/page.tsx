@@ -21,7 +21,7 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
-export default async function PoDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function PoDetailPage({ params, searchParams }: { searchParams:Promise<{saved?:string}>; params: Promise<{ id: string }> }) {
   const ctx = await requirePermission("po.view");
   const { id } = await params;
   const po = await prisma.purchaseOrder.findUnique({
@@ -34,11 +34,12 @@ export default async function PoDetailPage({ params }: { params: Promise<{ id: s
       attachments: true,
     },
   });
-  if (!po) notFound();
+  if (!po||po.softDeletedAt) notFound();
+  const {saved}=await searchParams;
   const perms = [...permissionsForRoles(ctx.roles)];
   const latest = po.revisions[0] ?? null;
   const statusTone = STATUS_TONE[po.status as keyof typeof STATUS_TONE] ?? "slate";
-  const attachments = [...po.attachments, ...(po.customerPoRef?.attachments ?? [])];
+  const attachments = [...new Map([...po.attachments, ...(po.customerPoRef?.attachments ?? [])].map(a=>[a.id,a])).values()];
 
   return (
     <div className="space-y-5">
@@ -55,13 +56,13 @@ export default async function PoDetailPage({ params }: { params: Promise<{ id: s
           <p className="mt-1.5 text-sm text-muted">
             {po.poType === "VENDOR" ? "Vendor Purchase Order" : "Internal Customer PO — NOT a customer-issued PO"}
             {" · "}PO Date: {po.poDate ? formatPoDate(po.poDate) : "—"}
-            {" · "}Delivery Due: {po.deliveryDue ? formatPoDate(po.deliveryDue) : "—"}
+            {" · "}Delivery Due: {(latest?.deliveryDue??po.deliveryDue) ? formatPoDate((latest?.deliveryDue??po.deliveryDue)!) : "—"}
           </p>
         </div>
         {latest?.document?.status === "READY" && (
           <div className="flex flex-wrap gap-2">
             <a href={`/api/documents/${latest.document.id}?inline=true`} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center gap-2 rounded-lg border border-line-strong bg-surface px-3 text-xs font-medium text-ink-secondary hover:bg-surface-subtle">
-              <ExternalLink className="h-4 w-4" /> View PDF
+              <ExternalLink className="h-4 w-4" /> View PDF / Print
             </a>
             <a href={`/api/documents/${latest.document.id}`} className="inline-flex h-9 items-center gap-2 rounded-lg bg-brand px-3 text-xs font-medium text-white hover:bg-brand-hover">
               <Download className="h-4 w-4" /> Download PDF
@@ -70,6 +71,9 @@ export default async function PoDetailPage({ params }: { params: Promise<{ id: s
         )}
       </div>
 
+      {saved==="draft"&&po.status==="DRAFT"&&<Alert tone="green">Draft saved.</Alert>}
+      {saved==="submitted"&&po.status==="PENDING_APPROVAL"&&<Alert tone="green">Submitted for approval.</Alert>}
+      {latest&&latest.document?.status!=="READY"&&<Alert tone="amber">PO issued. PDF generation is pending. Check System Health before retrying.</Alert>}
       <PoActions poId={po.id} status={po.status} permissions={perms} />
 
       {po.status === "CANCELLED" && (
@@ -90,7 +94,7 @@ export default async function PoDetailPage({ params }: { params: Promise<{ id: s
               <Field label="Tenant / Account ID" value={po.tenantAccountId ?? "—"} />
               <Field label="Order Action" value={po.orderAction ?? "—"} />
               <Field label="Domain" value={po.domain ?? "—"} />
-              <Field label="Payment Terms" value={`${po.paymentTerms} · ${po.currency}`} />
+              <Field label="Payment Terms" value={`${latest?.paymentTerms??po.paymentTerms} · ${po.currency}`} />
             </dl>
             {po.notes && <p className="mt-3 rounded-lg border border-line bg-surface-subtle/60 p-3 text-xs text-ink-secondary">{po.notes}</p>}
           </CardContent>

@@ -19,7 +19,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const session = await auth();
   const raw = session?.user as unknown as { name?: string; email?: string; roles?: string[] } | undefined;
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} /></head>
       <body>
         {raw?.name && raw.email ? (

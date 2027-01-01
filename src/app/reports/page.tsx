@@ -5,8 +5,8 @@ import { Alert, Card, CardContent, CardHeader, CardTitle, PageHeader } from "@/c
 const REPORTS = [
   { type: "vendor", title: "Vendor-wise PO Register", desc: "All vendor purchase orders with totals and references" },
   { type: "customer", title: "Customer-wise PO Register", desc: "POs grouped by end customer" },
-  { type: "monthly", title: "Monthly PO Register", desc: "Date-filtered monthly ordering activity" },
-  { type: "yearly", title: "Yearly PO Register", desc: "Calendar-year ordering activity" },
+  { type: "monthly", title: "Monthly PO Register", desc: "Current month to date" },
+  { type: "yearly", title: "Yearly PO Register", desc: "Current calendar year to date" },
   { type: "gst", title: "GST Summary", desc: "Taxable value and GST amount breakdown" },
   { type: "internal", title: "Internal Placeholder POs", desc: "INT-[SRC]-[YY]-[NNNNN] reference documents" },
   { type: "cancelled", title: "Cancelled POs", desc: "Status-based cancellations with preserved numbers" },

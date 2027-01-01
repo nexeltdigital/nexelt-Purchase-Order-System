@@ -90,6 +90,8 @@ export function dumpMysql(url: string): Promise<Buffer> {
     `--port=${parsed.port || "3306"}`,
     `--user=${decodeURIComponent(parsed.username)}`,
     "--single-transaction",
+    "--skip-add-drop-table",
+    "--set-gtid-purged=OFF",
     "--routines",
     "--triggers",
     "--hex-blob",
@@ -171,12 +173,12 @@ export async function runBackup(params: {
   const run = await prisma.backupRun.create({ data: { kind, status: "RUNNING", startedAt } });
   const stamp = startedAt.toISOString().replace(/[:.]/g, "-");
   const prefix = `backups/${stamp}/`;
-  const client = backupS3();
   const bucket = process.env.BACKUP_STORAGE_BUCKET!;
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
+      const client = backupS3();
       const dumpUrl = process.env.BACKUP_DATABASE_URL;
       if (!dumpUrl) throw new Error("BACKUP_DATABASE_URL is not configured");
       const plain = await dumpMysql(dumpUrl);
@@ -221,7 +223,7 @@ export async function runBackup(params: {
     }
   }
 
-  const message = lastError instanceof Error ? lastError.message.slice(0, 1000) : "Unknown backup error";
+  const message = lastError instanceof Error && lastError.message.includes("mysqldump") ? "Database export failed. Check mysqldump and backup privileges." : "Backup failed. Check database, encryption and private storage configuration.";
   const failed = await prisma.backupRun.update({
     where: { id: run.id },
     data: { status: "FAILED", finishedAt: new Date(), retryCount: 2, errorMessage: message },

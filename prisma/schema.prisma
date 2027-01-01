@@ -87,6 +87,7 @@ enum BackupStatus {
 }
 
 model User {
+  archivedAt       DateTime?
   id               String    @id @default(uuid()) @db.VarChar(36)
   email            String    @unique @db.VarChar(191)
   name             String    @db.VarChar(120)
@@ -197,6 +198,7 @@ model Company {
 }
 
 model Customer {
+  archivedAt       DateTime?
   id              String    @id @default(uuid()) @db.VarChar(36)
   customerCode    String    @unique @db.VarChar(24)
   name            String    @db.VarChar(191)
@@ -236,6 +238,7 @@ model Customer {
 }
 
 model Vendor {
+  archivedAt       DateTime?
   id                 String    @id @default(uuid()) @db.VarChar(36)
   vendorCode         String    @unique @db.VarChar(16)
   name               String    @db.VarChar(191)

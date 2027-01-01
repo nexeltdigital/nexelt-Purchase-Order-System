@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
@@ -45,10 +44,6 @@ export function addDays(date: Date, days: number): Date {
   const copy = new Date(date.getTime());
   copy.setUTCDate(copy.getUTCDate() + days);
   return copy;
-}
-
-export function sha256(buffer: Buffer | string): string {
-  return createHash("sha256").update(buffer).digest("hex");
 }
 
 export function safeJson<T>(value: unknown, fallback: T): T {

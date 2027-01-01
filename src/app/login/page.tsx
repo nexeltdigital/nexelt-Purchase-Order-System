@@ -1,7 +1,7 @@
 ﻿"use client";
 
-import { useState } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useState, useSyncExternalStore } from "react";
+import { useSearchParams } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { ShieldCheck, LockKeyhole, FileCheck2, Calculator, AlertCircle, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,9 +14,10 @@ const HIGHLIGHTS = [
   { icon: Calculator, title: "Decimal-accurate totals", detail: "Server-side GST and invoice arithmetic with standardized PO layouts." },
 ];
 
+const subscribe = () => () => {};
 export default function LoginPage() {
+  const ready = useSyncExternalStore(subscribe, () => true, () => false);
   const params = useSearchParams();
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -33,8 +34,8 @@ export default function LoginPage() {
         setError("Invalid email or password. Please try again.");
         return;
       }
-      router.push(params.get("callbackUrl") || "/");
-      router.refresh();
+      const target = new URL(params.get("callbackUrl") || "/", window.location.origin);
+      window.location.assign(target.origin === window.location.origin ? target.href : "/");
     } catch {
       setError("Unable to sign in right now. Please try again.");
     } finally {
@@ -104,12 +105,12 @@ export default function LoginPage() {
             <form onSubmit={onSubmit} className="mt-8 space-y-5">
               <div>
                 <Label htmlFor="email">Work email</Label>
-                <Input id="email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)}
+                <Input id="email" disabled={!ready} type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@nexeltdigital.com" className="h-11" />
               </div>
               <div>
                 <Label htmlFor="password">Password</Label>
-                <Input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)}
+                <Input id="password" disabled={!ready} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password" className="h-11" />
               </div>
               {error && (
@@ -117,15 +118,15 @@ export default function LoginPage() {
                   <AlertCircle className="h-4 w-4 shrink-0" />{error}
                 </p>
               )}
-              <Button type="submit" className="h-11 w-full" disabled={loading}>
+              <Button type="submit" className="h-11 w-full" disabled={loading || !ready}>
                 {loading ? "Signing in..." : "Sign in"}
                 {!loading && <ArrowRight className="h-4 w-4" />}
               </Button>
             </form>
 
             <div className="mt-8 rounded-xl border border-line bg-surface p-4 card-shadow">
-              <p className="text-xs font-medium text-ink-secondary">All sign-in attempts and document actions are logged.</p>
-              <p className="mt-1 text-xs text-muted">If your account requires a password change, you will be prompted after sign in.</p>
+              <p className="text-xs font-medium text-ink-secondary">Use your assigned account to access purchase orders.</p>
+              <p className="mt-1 text-xs text-muted">Contact your administrator if you need help signing in.</p>
             </div>
           </div>
         </div>

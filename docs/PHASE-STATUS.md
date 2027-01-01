@@ -55,3 +55,7 @@
 ## Git Repository
 - Remote: `https://github.com/nexeltdigital/nexelt-Purchase-Order-System.git` (branch `main`).
 - No `.env`, secrets, database dumps, backups, or PDF/customer attachments committed.
+
+## Phase 03 follow-up · 2027-01-01 · Locally verified, production validation pending
+
+See [functional audit](FUNCTIONAL-AUDIT.md) for changes, evidence and outstanding checks. Three migrations passed on isolated MySQL 9.1. TypeScript, ESLint (warnings), 25 unit tests, a MySQL integration test, Chrome workflows and the production build passed locally. The archive migration is pending on production. No production verification, deployment, off-site restore sign-off or push was performed.

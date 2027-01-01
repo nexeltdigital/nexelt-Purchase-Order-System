@@ -29,7 +29,9 @@ export function PoActions({ poId, status, permissions }: {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setError(data.error ?? "Action failed"); return false; }
-      router.refresh();
+      if(method==="DELETE")router.replace("/purchase-orders");
+      else if(url.endsWith("/duplicate"))router.push("/purchase-orders/"+data.id);
+      else router.refresh();
       return true;
     } catch { setError("Network error"); return false; }
     finally { setBusy(""); }
@@ -42,17 +44,20 @@ export function PoActions({ poId, status, permissions }: {
     if (ok) { setDialog(""); setReason(""); }
   }
 
-  async function upload(e: React.FormEvent) {
+  async function upload(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!file || busy) return;
     setError(""); setBusy("upload");
     const form = new FormData();
     form.set("file", file); form.set("purchaseOrderId", poId);
+    const target=e.currentTarget;
+    form.set("kind","SUPPORTING_DOCUMENT");
+    try {
     const res = await fetch("/api/attachments", { method: "POST", body: form });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) setError(data.error ?? "Upload failed");
-    else { router.refresh(); setFile(null); }
-    setBusy("");
+    else { router.refresh(); setFile(null); target.reset() }
+    }catch{setError("Upload failed. Check your connection and try again.")}finally{setBusy("")}
   }
 
   const primary = status === "DRAFT" && can("po.submit")
@@ -71,7 +76,8 @@ export function PoActions({ poId, status, permissions }: {
             <primary.icon className="h-4 w-4" /> {busy ? "Working..." : primary.label}
           </Button>
         )}
-        <Button asChild variant="outline" size="sm"><a href={`/api/po/${poId}/preview`} target="_blank" rel="noreferrer"><FileText className="h-4 w-4" /> Draft Preview</a></Button>
+        {status==="DRAFT"&&can("po.edit_draft")&&<Button asChild variant="outline" size="sm"><a href={"/purchase-orders/new?draft="+poId}>Edit Draft</a></Button>}
+        {["DRAFT","PENDING_APPROVAL"].includes(status)&&<Button asChild variant="outline" size="sm"><a href={`/api/po/${poId}/preview`} target="_blank" rel="noreferrer"><FileText className="h-4 w-4" /> Draft Preview</a></Button>}
         {status === "APPROVED" && can("po.revise") && <Button variant="outline" size="sm" onClick={() => setRevisionOpen(true)}><GitBranch className="h-4 w-4" /> Create Revision</Button>}
         {can("po.create") && <Button variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => call(`/api/po/${poId}/duplicate`, "POST")}><Copy className="h-4 w-4" /> Duplicate as Draft</Button>}
         {status === "APPROVED" && can("po.cancel") && <Button variant="destructive" size="sm" onClick={() => setDialog("cancel")}><Ban className="h-4 w-4" /> Cancel PO</Button>}
@@ -95,6 +101,7 @@ export function PoActions({ poId, status, permissions }: {
               ? "Status-based cancellation only. Number, snapshots, revisions, PDFs and audit logs are permanently preserved."
               : "This draft is soft-deleted with an audit entry and remains recoverable. Issued POs can never be deleted."}
           </DialogDescription>
+          {error&&<Alert tone="red">{error}</Alert>}
           {dialog === "cancel" && (
             <div className="mt-4">
               <Label htmlFor="cancel-reason">Cancellation reason *</Label>

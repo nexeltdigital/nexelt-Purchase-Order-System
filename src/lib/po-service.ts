@@ -117,8 +117,9 @@ export async function createDraftPo(ctx: AuthContext, rawInput: unknown) {
     prisma.systemSetting.findMany(),
   ]);
   if (!company) throw new PoWorkflowError(500, "Company master is not configured");
-  if (!customer) throw new PoWorkflowError(404, "Customer not found");
-  if (input.poType === "VENDOR" && !vendor) throw new PoWorkflowError(404, "Vendor not found");
+  if (!customer?.isActive) throw new PoWorkflowError(409, "Select an active customer");
+  if(input.poType==="VENDOR"&&!vendor?.isActive) throw new PoWorkflowError(409,"Select an active vendor");
+
 
   const explicitTreatment = input.taxTreatment
     ? input.taxTreatment as TaxTreatment
@@ -213,7 +214,8 @@ export async function updateDraftPo(ctx: AuthContext, poId: string, rawInput: un
     prisma.customer.findUnique({ where: { id: input.customerId } }),
     input.vendorId ? prisma.vendor.findUnique({ where: { id: input.vendorId } }) : Promise.resolve(null),
   ]);
-  if (!customer) throw new PoWorkflowError(404, "Customer not found");
+  if (!customer?.isActive) throw new PoWorkflowError(409, "Select an active customer");
+  if(input.poType==="VENDOR"&&!vendor?.isActive) throw new PoWorkflowError(409,"Select an active vendor");
 
   const treatment = determineTaxTreatment({
     supplierStateCode: vendor?.stateCode,
@@ -224,10 +226,12 @@ export async function updateDraftPo(ctx: AuthContext, poId: string, rawInput: un
   const { totals, computedLines } = computeLineSnapshots(input, treatment);
 
   const updated = await prisma.$transaction(async (tx) => {
+    await tx.purchaseOrder.update({where:{id:poId,status:"DRAFT",softDeletedAt:null,updatedAt:existing.updatedAt},data:{updatedAt:new Date()}});
     if (existing.customerPoReferenceId) {
       await tx.customerPOReference.update({
         where: { id: existing.customerPoReferenceId },
         data: {
+          customerId:customer.id,
           kind: input.customerPoAvailability === "ORIGINAL" ? "ORIGINAL" : "PLACEHOLDER",
           originalPoNumber: input.customerPoAvailability === "ORIGINAL" ? input.originalPoNumber ?? null : null,
           originalPoDate: input.customerPoAvailability === "ORIGINAL" && input.originalPoDate
@@ -293,7 +297,7 @@ export async function submitPo(ctx: AuthContext, poId: string) {
   }
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.purchaseOrder.update({
-      where: { id: poId },
+      where: { id: poId,status:"DRAFT",softDeletedAt:null },
       data: { status: "PENDING_APPROVAL", submittedAt: new Date() },
     });
     await tx.purchaseOrderApproval.create({ data: { poId, action: "SUBMIT", actorId: ctx.id } });
@@ -400,6 +404,14 @@ async function buildSnapshotFromDraft(tx: Tx, poId: string, poNumber: string, re
   };
 }
 
+// Snapshot dates use the printed DD-Mon-YYYY form. Persist the same calendar day.
+function snapshotDate(value?:string|null){
+ if(!value)return null;
+ const [day,month,year]=value.split("-");
+ const index=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"].indexOf(month??"");
+ return index<0?parseBusinessDate(value):parseBusinessDate(year+"-"+String(index+1).padStart(2,"0")+"-"+day)
+}
+
 async function persistRevision(
   tx: Tx,
   params: { poId: string; poNumber: string; revisionNo: number; revisionReason: string | null; createdById: string },
@@ -445,8 +457,8 @@ async function persistRevision(
           igstAmount: l.igstAmount,
           totalTaxAmount: l.totalTaxAmount,
           lineTotal: l.lineTotal,
-          subscriptionStartDate: parseBusinessDate(l.subscriptionStartDate),
-          subscriptionEndDate: parseBusinessDate(l.subscriptionEndDate),
+          subscriptionStartDate: snapshotDate(l.subscriptionStartDate),
+          subscriptionEndDate: snapshotDate(l.subscriptionEndDate),
           subscriptionTerm: l.subscriptionTerm,
           autoRenew: l.autoRenew,
         })),
@@ -570,6 +582,7 @@ export async function approveAndIssuePo(ctx: AuthContext, poId: string) {
     const code = po.poType === "VENDOR" ? po.vendor!.vendorCode : (po.sourceCode ?? "INT");
     const family = po.poType === "VENDOR" ? "VENDOR" : "INTERNAL";
     const alloc = await allocatePoNumber(tx, { family, code });
+    if(po.poType==="INTERNAL_PLACEHOLDER"&&po.customerPoRef?.kind==="PLACEHOLDER"&&!po.customerPoRef.placeholderPoNumber){await tx.customerPOReference.update({where:{id:po.customerPoRef.id},data:{placeholderPoNumber:alloc.poNumber}})}
     const data = await buildSnapshotFromDraft(tx, poId, alloc.poNumber, 1, null, ctx);
     const revision = await persistRevision(
       tx, { poId, poNumber: alloc.poNumber, revisionNo: 1, revisionReason: null, createdById: ctx.id },
@@ -676,7 +689,7 @@ export async function createRevision(ctx: AuthContext, poId: string, rawInput: u
       data, po.poType, approval.templateVersion,
     );
     await tx.purchaseOrder.update({
-      where: { id: poId },
+      where: { id: poId, status:"APPROVED",currentRevisionNo:po.currentRevisionNo },
       data: { currentRevisionNo: nextRevisionNo, subtotal: totals.subtotal, gstAmount: totals.gstAmount, grandTotal: totals.grandTotal, amountInWords: totals.amountInWords },
     });
     await tx.purchaseOrderApproval.create({ data: { poId, revisionId: created.id, action: "REVISE", actorId: ctx.id, comment: reason.trim() } });
@@ -695,7 +708,7 @@ export async function cancelPo(ctx: AuthContext, poId: string, reason: string) {
   if (po.status === "CANCELLED") throw new PoWorkflowError(409, "Purchase order is already cancelled");
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.purchaseOrder.update({
-      where: { id: poId },
+      where: { id: poId,status:"APPROVED",softDeletedAt:null },
       data: { status: "CANCELLED", cancelledAt: new Date(), cancelReason: reason.trim() },
     });
     await tx.purchaseOrderApproval.create({ data: { poId, action: "CANCEL", actorId: ctx.id, comment: reason.trim() } });
@@ -711,8 +724,8 @@ export async function duplicatePo(ctx: AuthContext, sourcePoId: string) {
     where: { id: sourcePoId },
     include: { draftItems: { orderBy: { lineNo: "asc" } }, revisions: { orderBy: { revisionNo: "desc" }, take: 1, include: { items: { orderBy: { lineNo: "asc" } } } } },
   });
-  if (!source) throw new PoWorkflowError(404, "Purchase order not found");
-  const items = source.draftItems.length ? source.draftItems : source.revisions[0]?.items ?? [];
+  if (!source || source.softDeletedAt) throw new PoWorkflowError(404, "Purchase order not found");
+  const items = source.revisions[0]?.items ?? source.draftItems;
   const created = await prisma.$transaction(async (tx) => {
     const ref = await tx.customerPOReference.create({
       data: { kind: "PLACEHOLDER", customerId: source.customerId, sourceCode: source.sourceCode ?? "EMAIL", sourceReference: `Duplicated from ${source.basePoNumber ?? source.id}`, createdById: ctx.id },
@@ -724,11 +737,11 @@ export async function duplicatePo(ctx: AuthContext, sourcePoId: string) {
         customerId: source.customerId,
         vendorId: source.vendorId,
         customerPoReferenceId: ref.id,
-        sourceCode: source.sourceCode,
+        sourceCode: ref.sourceCode,
         sourceReference: ref.sourceReference,
         poDate: new Date(),
-        deliveryDue: source.deliveryDue,
-        paymentTerms: source.paymentTerms,
+        deliveryDue: source.revisions[0]?.deliveryDue??source.deliveryDue,
+        paymentTerms: source.revisions[0]?.paymentTerms??source.paymentTerms,
         currency: source.currency,
         servicePlatform: source.servicePlatform,
         tenantAccountId: source.tenantAccountId,
@@ -765,12 +778,11 @@ export async function softDeleteDraft(ctx: AuthContext, poId: string) {
   if (po.status !== "DRAFT") {
     throw new AuthorizationError(403, "Issued, pending, or cancelled purchase orders cannot be deleted");
   }
-  const updated = await prisma.purchaseOrder.update({
-    where: { id: poId },
-    data: { softDeletedAt: new Date() },
+  return prisma.$transaction(async tx=>{
+    const updated=await tx.purchaseOrder.update({where:{id:poId,status:"DRAFT",softDeletedAt:null,AND:{basePoNumber:null}},data:{softDeletedAt:new Date()}});
+    await logAudit({actorId:ctx.id,action:"PO_DRAFT_SOFT_DELETED",entityType:"PurchaseOrder",entityId:poId},tx);
+    return updated;
   });
-  await logAudit({ actorId: ctx.id, action: "PO_DRAFT_SOFT_DELETED", entityType: "PurchaseOrder", entityId: poId });
-  return updated;
 }
 
 export async function getRevisionSnapshot(revisionId: string): Promise<PoPdfSnapshot | null> {

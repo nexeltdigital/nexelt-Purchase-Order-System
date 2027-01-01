@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { NextResponse } from "next/server";
 import { requirePermission, PERMISSIONS } from "@/lib/rbac";
 import { apiError, assertSameOrigin } from "@/lib/api";
@@ -9,13 +10,16 @@ export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
     await requirePermission(PERMISSIONS.VIEW);
-    const body = await request.json();
-    const items = (Array.isArray(body.items) ? body.items : []).map((i: unknown) => draftItemSchema.parse(i as never));
-    const result = calculateOrder(items.map((i: (typeof items)[number]) => ({
-      quantity: i.quantity, unitRate: i.unitRate, taxRate: i.taxRate,
-      taxTreatment: body.taxTreatment ?? undefined,
-    })));
-    return NextResponse.json(result);
+    const { items, taxTreatment } = z
+      .strictObject({
+        items: z
+          .array(draftItemSchema.pick({ quantity: true, unitRate: true, taxRate: true }))
+          .min(1)
+          .max(100),
+        taxTreatment: z.enum(["IGST", "CGST_SGST", "GST", "ZERO_RATED"]).optional(),
+      })
+      .parse(await request.json());
+    return NextResponse.json(calculateOrder(items.map((item) => ({ ...item, taxTreatment }))));
   } catch (error) {
     return apiError(error);
   }

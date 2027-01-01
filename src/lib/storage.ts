@@ -82,7 +82,7 @@ export async function getPrivateObject(params: {
 }): Promise<Buffer> {
   assertSafeStorageKey(params.key);
   const prefix = params.prefix ?? process.env.DOCUMENT_STORAGE_PREFIX ?? "";
-  const key = `${prefix}${params.key}`;
+  const key = prefix && !params.key.startsWith(prefix) ? prefix + params.key : params.key;
   const provider = process.env.DOCUMENT_STORAGE_PROVIDER ?? "s3";
 
   if (provider === "local-private") {

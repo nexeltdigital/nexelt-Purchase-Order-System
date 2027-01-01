@@ -12,26 +12,27 @@ export default function AdminBackupPage() {
   const [items, setItems] = useState<BackupRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const load = () => fetch("/api/admin/backup").then((r) => r.json()).then((d) => setItems(d.items ?? []));
+  const load = () => fetch("/api/admin/backup").then((r) => { if(!r.ok) throw new Error(); return r.json() }).then((d) => setItems(d.items ?? []));
   useEffect(() => { load().catch(() => setMessage("Unable to load backup history")); }, []);
 
   async function run() {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true); setMessage("");
+    try {
     const res = await fetch("/api/admin/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "FULL" }) });
     const d = await res.json().catch(() => ({}));
-    busyRef.current = false;
-    setBusy(false);
+
     setMessage(res.ok ? `Backup ${d.status}` : d.error ?? "Backup failed — check off-site storage configuration");
-    load();
+    await load();
+    } catch { setMessage("Could not confirm backup status. Refresh the history before retrying.") } finally { busyRef.current=false; setBusy(false) }
   }
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="Backup & Recovery"
-        description="Daily 02:00 IST off-site encrypted backups · 30 daily / 12 weekly / 12 monthly retention · SHA-256 checksums."
+        description="Review backup runs and checksums. Verify scheduling and off-site retention separately."
         actions={<Button onClick={run} disabled={busy}><Play className="h-4 w-4" /> {busy ? "Running..." : "Run Backup Now"}</Button>}
       />
       {message && <Alert tone="blue"><Info className="h-4 w-4 shrink-0" />{message}</Alert>}

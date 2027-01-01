@@ -1,5 +1,5 @@
 import { Prisma } from "@/generated/prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma, type Tx } from "@/lib/prisma";
 import { safeJson } from "@/lib/utils";
 
 const SENSITIVE_KEYS = /password|secret|token|cookie|authorization|totp|passphrase|api[-_]?key/i;
@@ -29,9 +29,9 @@ export interface AuditEntry {
 }
 
 /** Append-only. No update or delete functionality exists anywhere in the app. */
-export async function logAudit(entry: AuditEntry): Promise<void> {
+export async function logAudit(entry: AuditEntry, tx?: Tx): Promise<void> {
   try {
-    await prisma.auditLog.create({
+    await (tx ?? prisma).auditLog.create({
       data: {
         actorId: entry.actorId ?? null,
         action: entry.action,
@@ -49,7 +49,8 @@ export async function logAudit(entry: AuditEntry): Promise<void> {
       },
     });
   } catch (error) {
-    console.error("[AUDIT] Failed to write audit log", error instanceof Error ? error.message : "unknown");
+    if (tx) throw error;
+    console.error("[AUDIT] Failed to write audit log");
   }
 }
 
@@ -58,6 +59,6 @@ export function requestMeta(request: Request): { ipAddress: string; userAgent: s
   return {
     ipAddress: (forwarded?.split(",")[0]?.trim() ?? request.headers.get("x-real-ip") ?? "unknown").slice(0, 64),
     userAgent: (request.headers.get("user-agent") ?? "").slice(0, 255),
-    requestId: request.headers.get("x-request-id") ?? crypto.randomUUID(),
+    requestId: request.headers.get("x-request-id")?.slice(0, 36) ?? crypto.randomUUID(),
   };
 }
