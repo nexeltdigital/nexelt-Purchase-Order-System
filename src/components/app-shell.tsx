@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -6,7 +6,7 @@ import { signOut } from "next-auth/react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   LayoutDashboard, FileText, PlusCircle, ListChecks, Link2, ClipboardCheck, Ban,
-  Building2, Truck, Package, BarChart3, Users, Settings, Hash, ScrollText, DatabaseBackup, HeartPulse,
+  Building2, Truck, Package, BarChart3, Users, Settings, Hash, ScrollText, HeartPulse,
   LogOut, Menu, X, ChevronRight, ChevronDown, ShieldCheck,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -52,7 +52,6 @@ const NAV: Array<{ title?: string; items: NavItem[] }> = [
       { label: "Company Settings", href: "/admin/company", icon: Settings, adminOnly: true },
       { label: "PO Numbering", href: "/admin/numbering", icon: Hash, adminOnly: true },
       { label: "Audit Logs", href: "/admin/audit-logs", icon: ScrollText, adminOnly: true },
-      { label: "Backup & Recovery", href: "/admin/backup", icon: DatabaseBackup, adminOnly: true },
       { label: "System Health", href: "/admin/system-health", icon: HeartPulse, adminOnly: true },
     ],
   },
