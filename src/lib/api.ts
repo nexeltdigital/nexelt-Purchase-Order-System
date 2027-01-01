@@ -20,6 +20,7 @@ export function apiError(error: unknown) {
   if (/not found|unavailable/i.test(message)) return NextResponse.json({ error: message }, { status: 404 });
   if (/not authorized|integrity check|forbidden|cross-origin/i.test(message)) return NextResponse.json({ error: message }, { status: 403 });
   if (/unsupported file type|must be between|invalid|required/i.test(message)) return NextResponse.json({ error: message }, { status: 400 });
+  if (/not configured|not set|missing required/i.test(message)) return NextResponse.json({ error: message }, { status: 400 });
   console.error("[API] Unhandled error", message || "unknown");
   return NextResponse.json({ error: "An unexpected error occurred" }, { status: 500 });
 }

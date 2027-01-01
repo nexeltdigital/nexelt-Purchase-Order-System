@@ -291,18 +291,18 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
                       </Button>
                     )}
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-                    <div className="lg:col-span-3"><Label>Item / Description *</Label><Input value={line.description} onChange={(e) => updateLine(idx, { description: e.target.value })} placeholder="Microsoft 365 Business Standard (domain.com)" disabled={!enabled} /></div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="lg:col-span-2"><Label>Item / Description *</Label><Input value={line.description} onChange={(e) => updateLine(idx, { description: e.target.value })} placeholder="Microsoft 365 Business Standard (domain.com)" disabled={!enabled} /></div>
                     <div><Label>Product / SKU</Label><Select value={line.sku} onChange={(e) => applyProduct(idx, e.target.value)} disabled={!enabled}>
                       <option value="">Custom SKU</option>{products.map((p) => <option key={p.sku} value={p.sku}>{p.sku} — {p.label}</option>)}
                     </Select></div>
                     <div><Label>SKU Code</Label><Input value={line.sku} onChange={(e) => updateLine(idx, { sku: e.target.value })} disabled={!enabled} /></div>
-                    <div><Label>Unit</Label><Input value={line.unit} onChange={(e) => updateLine(idx, { unit: e.target.value })} disabled={!enabled} /></div>
                     <div><Label>Quantity *</Label><Input value={line.quantity} onChange={(e) => updateLine(idx, { quantity: e.target.value })} inputMode="decimal" disabled={!enabled} /></div>
+                    <div><Label>Unit</Label><Input value={line.unit} onChange={(e) => updateLine(idx, { unit: e.target.value })} disabled={!enabled} /></div>
                     <div><Label>Unit Rate (INR) *</Label><Input value={line.unitRate} onChange={(e) => updateLine(idx, { unitRate: e.target.value })} inputMode="decimal" disabled={!enabled} /></div>
                     <div><Label>Tax % *</Label><Input value={line.taxRate} onChange={(e) => updateLine(idx, { taxRate: e.target.value })} inputMode="decimal" disabled={!enabled} /></div>
-                    <div><Label>Subscription Start</Label><Input type="date" value={line.subscriptionStartDate} onChange={(e) => updateLine(idx, { subscriptionStartDate: e.target.value })} disabled={!enabled} /></div>
-                    <div><Label>Subscription End</Label><Input type="date" value={line.subscriptionEndDate} onChange={(e) => updateLine(idx, { subscriptionEndDate: e.target.value })} disabled={!enabled} /></div>
+                    <div><Label htmlFor={`sub-start-${idx}`}>Subscription Start</Label><Input id={`sub-start-${idx}`} type="date" value={line.subscriptionStartDate} onChange={(e) => updateLine(idx, { subscriptionStartDate: e.target.value })} disabled={!enabled} className="min-w-0" /></div>
+                    <div><Label htmlFor={`sub-end-${idx}`}>Subscription End</Label><Input id={`sub-end-${idx}`} type="date" value={line.subscriptionEndDate} onChange={(e) => updateLine(idx, { subscriptionEndDate: e.target.value })} disabled={!enabled} className="min-w-0" /></div>
                     <div><Label>Term</Label><Input value={line.subscriptionTerm} onChange={(e) => updateLine(idx, { subscriptionTerm: e.target.value })} placeholder="Annual" disabled={!enabled} /></div>
                     <div className="flex items-end pb-2"><label className="flex items-center gap-2 text-xs text-ink-secondary">
                       <input type="checkbox" checked={line.autoRenew} onChange={(e) => updateLine(idx, { autoRenew: e.target.checked })} disabled={!enabled} className="h-4 w-4 rounded border-line-strong text-brand" />Auto-renew

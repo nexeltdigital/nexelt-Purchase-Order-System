@@ -109,7 +109,7 @@ export function AppShell({ user, children }: { user: { name: string; email: stri
           return (
             <div key={idx}>
               {group.title && <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.09em] text-muted-light">{group.title}</p>}
-              <div className="space-y-0.5">
+              <div className="divide-y divide-line/60">
                 {items.map((item) => {
                   const active = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href + "/"));
                   return (
@@ -119,7 +119,7 @@ export function AppShell({ user, children }: { user: { name: string; email: stri
                       onClick={() => setOpen(false)}
                       aria-current={active ? "page" : undefined}
                       className={cn(
-                        "flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors",
+                        "flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-[13px] font-medium transition-colors",
                         active
                           ? "bg-brand-soft text-brand-ink"
                           : "text-ink-tertiary hover:bg-surface-subtle hover:text-ink",
