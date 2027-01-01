@@ -31,7 +31,7 @@ function mysqlRestore(sql: Buffer, url: string): Promise<void> {
     decodeURIComponent(parsed.pathname.replace(/^\//, "")),
   ];
   return new Promise((resolve, reject) => {
-    const child = spawn(process.env.MYSQL_PATH ?? "mysql", args, {
+    const child = spawn(/*turbopackIgnore: true*/ process.env.MYSQL_PATH ?? "mysql", args, {
       env: { ...process.env, MYSQL_PWD: decodeURIComponent(parsed.password) },
       stdio: ["pipe", "ignore", "pipe"],
     });

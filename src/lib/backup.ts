@@ -99,7 +99,7 @@ export function dumpMysql(url: string): Promise<Buffer> {
   ];
   const bin = process.env.MYSQLDUMP_PATH ?? "mysqldump";
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, {
+    const child = spawn(/*turbopackIgnore: true*/ bin, args, {
       env: { ...process.env, MYSQL_PWD: decodeURIComponent(parsed.password) },
       stdio: ["ignore", "pipe", "pipe"],
     });

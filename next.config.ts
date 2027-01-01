@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   serverExternalPackages: ["pdfkit", "exceljs", "bcryptjs"],
+  experimental: {
+    turbopackPluginRuntimeStrategy: "workerThreads",
+  },
   async headers() {
     if (process.env.SECURITY_HEADERS_ENABLED === "false") return [];
     return [
