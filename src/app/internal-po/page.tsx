@@ -11,9 +11,9 @@ export default async function InternalPoPage() {
   const rows = await loadPoRows({ softDeletedAt: null, poType: "INTERNAL_PLACEHOLDER" });
   return (
     <div className="space-y-5">
-      <PageHeader title="Internal Customer PO References" description="INT-[SRC]-[YY]-[NNNNN] · Internal placeholder reference documents." />
+      <PageHeader title="Internal Customer PO References" description="Internal reference documents. PO number is generated automatically upon approval." />
       <Alert tone="amber"><Info className="h-4 w-4 shrink-0" />These are internal placeholder references — NOT customer-issued purchase orders.</Alert>
-      <PoTable rows={rows} title="Internal Placeholder POs" />
+      <PoTable rows={rows} title="Internal Customer POs" />
     </div>
   );
 }

@@ -131,7 +131,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     <div className="space-y-6">
       <PageHeader
         title="Dashboard"
-        description={`${company?.name ?? "Nexelt Digital Private Limited"} · Vendor PO values and internal placeholder values are reported separately.`}
+        description={`${company?.name ?? "Nexelt Digital Private Limited"} · Vendor Purchase Order values and Internal Customer PO values are reported separately.`}
         badge={<Badge tone="blue">{year} · Asia/Kolkata</Badge>}
         actions={canCreate ? (
           <>
@@ -150,7 +150,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <div className="w-40">
             <label htmlFor="dash-type" className="mb-1 block text-[11px] font-medium text-muted">PO type</label>
             <select id="dash-type" name="poType" defaultValue={sp.poType ?? ""} className="h-9 w-full rounded-lg border border-line-strong bg-surface px-2.5 text-sm text-ink focus:border-brand focus:outline-none">
-              <option value="">All types</option><option value="VENDOR">Vendor PO</option><option value="INTERNAL_PLACEHOLDER">Internal Placeholder</option>
+              <option value="">All types</option><option value="VENDOR">Vendor Purchase Order</option><option value="INTERNAL_PLACEHOLDER">Internal Customer PO</option>
             </select>
           </div>
           <div className="w-40">
@@ -179,7 +179,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <Metric label="Approved Vendor Value" value={formatINR(yearValue)} sub={`${year} calendar year · ${vendorPos.length} POs`} icon={IndianRupee} accent="brand" />
         <Metric label="Current Month Value" value={formatINR(monthValue)} sub="Approved vendor POs" icon={BarChart3} accent="success" />
         <Metric label="Pending Approvals" value={String(statusCounts.PENDING_APPROVAL)} sub="Awaiting Master Admin issue" icon={Clock3} accent="warning" />
-        <Metric label="Total PO Records" value={String(all.length)} sub={`${all.filter((p) => p.poType === "VENDOR").length} vendor · ${all.filter((p) => p.poType === "INTERNAL_PLACEHOLDER").length} internal`} icon={FileText} />
+        <Metric label="Total PO Records" value={String(all.length)} sub={`${all.filter((p) => p.poType === "VENDOR").length} vendor · ${all.filter((p) => p.poType === "INTERNAL_PLACEHOLDER").length} internal customer PO`} icon={FileText} />
       </div>
 
       <div className="grid gap-5 xl:grid-cols-3">
@@ -187,7 +187,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>Monthly Vendor PO Value</CardTitle>
+                <CardTitle>Monthly Vendor Purchase Order Value</CardTitle>
                 <p className="mt-0.5 text-[11px] text-muted">Approved vendor POs by PO date · last 6 months</p>
               </div>
               <Badge tone="blue">INR</Badge>
@@ -245,7 +245,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <CardContent className="grid gap-2">
               {canCreate && <Link href="/purchase-orders/new" className="flex items-center gap-3 rounded-lg border border-line p-3 transition-colors hover:bg-surface-hover">
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-soft text-brand-ink"><PlusCircle className="h-4 w-4" /></span>
-                <span className="min-w-0 flex-1"><span className="block text-xs font-semibold text-ink">Create Purchase Order</span><span className="block text-[11px] text-muted">Vendor PO or internal reference</span></span>
+                <span className="min-w-0 flex-1"><span className="block text-xs font-semibold text-ink">Create Purchase Order</span><span className="block text-[11px] text-muted">Vendor Purchase Order or Internal Customer PO</span></span>
                 <ArrowUpRight className="h-4 w-4 text-muted-light" />
               </Link>}
               <Link href="/purchase-orders" className="flex items-center gap-3 rounded-lg border border-line p-3 transition-colors hover:bg-surface-hover">

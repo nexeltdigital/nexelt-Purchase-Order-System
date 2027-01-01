@@ -17,9 +17,22 @@ function getRequestIp(request?: Request): string {
   return request?.headers.get("x-real-ip") ?? "unknown";
 }
 
+const authSecret = process.env.AUTH_SECRET;
+const trustHost = process.env.AUTH_TRUST_HOST === "true" || process.env.AUTH_TRUST_HOST === "1";
+
+if (!authSecret) {
+  console.error("[auth] AUTH_SECRET is not configured");
+}
+if (!process.env.AUTH_TRUST_HOST) {
+  console.error("[auth] AUTH_TRUST_HOST is not configured");
+}
+if (!process.env.AUTH_URL && !process.env.NEXTAUTH_URL) {
+  console.error("[auth] AUTH_URL is not configured");
+}
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  secret: process.env.AUTH_SECRET,
-  trustHost: process.env.AUTH_TRUST_HOST === "true",
+  secret: authSecret,
+  trustHost,
   session: { strategy: "jwt", maxAge: 8 * 60 * 60 },
   pages: { signIn: "/login" },
   providers: [

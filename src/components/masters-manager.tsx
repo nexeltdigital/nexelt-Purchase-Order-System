@@ -19,13 +19,21 @@ export function MastersManager({ entity, title, rows, canManage }: {
   const [form, setForm] = useState<Record<string, string>>({});
 
   const fields: Record<Entity, string[]> = {
-    customers: ["customerCode", "name", "gstin", "addressLine1", "addressLine2", "city", "state", "stateCode", "pinCode", "phone", "billingEmail", "apEmail", "domain", "tenantAccountId"],
-    vendors: ["vendorCode", "name", "gstin", "addressLine1", "addressLine2", "addressLine3", "city", "state", "stateCode", "pinCode", "phone", "email", "defaultPaymentTerms"],
+    customers: ["name", "gstin", "addressLine1", "addressLine2", "city", "state", "pinCode", "phone", "billingEmail", "domain", "tenantAccountId"],
+    vendors: ["name", "gstin", "addressLine1", "addressLine2", "addressLine3", "city", "state", "stateCode", "pinCode", "phone", "email", "defaultPaymentTerms"],
     products: ["sku", "name", "description", "servicePlatform", "defaultUnit", "defaultPurchaseRate", "defaultGstRate", "subscriptionType", "billingFrequency", "defaultCommitmentPeriod"],
+  };
+
+  const requiredFields: Record<Entity, string[]> = {
+    customers: ["name", "addressLine1", "city", "state"],
+    vendors: ["name", "gstin", "addressLine1", "city", "state", "stateCode"],
+    products: ["sku", "name", "servicePlatform"],
   };
 
   function set(key: string, value: string) { setForm((p) => ({ ...p, [key]: value })); }
   function label(f: string) {
+    if (f === "gstin") return "GSTIN";
+    if (f === "sku") return "SKU";
     return f.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
   }
 
@@ -74,10 +82,10 @@ export function MastersManager({ entity, title, rows, canManage }: {
             <form onSubmit={create} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {fields[entity].map((f) => (
                 <div key={f} className={f === "description" || f === "addressLine1" ? "sm:col-span-2" : ""}>
-                  <Label htmlFor={`master-${f}`}>{label(f)}</Label>
+                  <Label htmlFor={`master-${f}`} required={requiredFields[entity].includes(f)}>{label(f)}</Label>
                   {f === "description"
                     ? <Textarea id={`master-${f}`} value={form[f] ?? ""} onChange={(e) => set(f, e.target.value)} />
-                    : <Input id={`master-${f}`} value={form[f] ?? ""} onChange={(e) => set(f, e.target.value)} required={["customerCode", "vendorCode", "sku", "name", "gstin", "addressLine1", "city", "state", "servicePlatform"].includes(f)} />}
+                    : <Input id={`master-${f}`} value={form[f] ?? ""} onChange={(e) => set(f, e.target.value)} required={requiredFields[entity].includes(f)} />}
                 </div>
               ))}
               <div className="flex items-end gap-2 sm:col-span-2">

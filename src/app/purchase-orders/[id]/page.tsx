@@ -53,7 +53,7 @@ export default async function PoDetailPage({ params }: { params: Promise<{ id: s
             {po.currentRevisionNo > 1 && <Badge tone="blue">Rev {String(po.currentRevisionNo).padStart(2, "0")}</Badge>}
           </div>
           <p className="mt-1.5 text-sm text-muted">
-            {po.poType === "VENDOR" ? "Vendor Purchase Order" : "Internal Placeholder Reference — NOT a customer-issued PO"}
+            {po.poType === "VENDOR" ? "Vendor Purchase Order" : "Internal Customer PO — NOT a customer-issued PO"}
             {" · "}PO Date: {po.poDate ? formatPoDate(po.poDate) : "—"}
             {" · "}Delivery Due: {po.deliveryDue ? formatPoDate(po.deliveryDue) : "—"}
           </p>

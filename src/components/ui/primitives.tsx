@@ -53,9 +53,14 @@ export const Select = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttrib
 );
 Select.displayName = "Select";
 
-export const Label = React.forwardRef<React.ElementRef<typeof LabelPrimitive.Root>, React.ComponentPropsWithoutRef<typeof LabelPrimitive.Root>>(
-  ({ className, ...props }, ref) => (
-    <LabelPrimitive.Root ref={ref} className={cn("mb-1.5 block text-xs font-medium text-ink-secondary", className)} {...props} />
+type LabelProps = React.ComponentPropsWithoutRef<typeof LabelPrimitive.Root> & { required?: boolean };
+
+export const Label = React.forwardRef<React.ElementRef<typeof LabelPrimitive.Root>, LabelProps>(
+  ({ className, required, children, ...props }, ref) => (
+    <LabelPrimitive.Root ref={ref} className={cn("mb-1.5 block text-xs font-medium text-ink-secondary", className)} {...props}>
+      {children}
+      {required ? <span className="ml-0.5 text-danger" aria-hidden="true">*</span> : null}
+    </LabelPrimitive.Root>
   ),
 );
 Label.displayName = "Label";

@@ -57,8 +57,8 @@ export function PoTable({ rows, title = "Purchase Orders", defaultStatus = "", d
           </div>
           <Select className="w-full sm:w-44" value={type} onChange={(e) => setType(e.target.value)} aria-label="Filter by PO type">
             <option value="">All PO types</option>
-            <option value="VENDOR">Vendor PO (PO-...)</option>
-            <option value="INTERNAL_PLACEHOLDER">Internal Placeholder (INT-...)</option>
+            <option value="VENDOR">Vendor Purchase Order</option>
+            <option value="INTERNAL_PLACEHOLDER">Internal Customer PO</option>
           </Select>
           {hasFilters && (
             <button type="button" onClick={() => { setQ(""); setStatus(""); setType(""); }}
@@ -95,7 +95,7 @@ export function PoTable({ rows, title = "Purchase Orders", defaultStatus = "", d
                 <Link href={`/purchase-orders/${r.id}`} className="text-brand-ink hover:underline">{r.basePoNumber ?? "DRAFT (unassigned)"}</Link>
                 {r.currentRevisionNo > 1 && <span className="ml-1.5 rounded border border-line bg-surface-subtle px-1.5 py-0.5 text-[10px] text-muted">Rev {String(r.currentRevisionNo).padStart(2, "0")}</span>}
               </td>
-              <td className="whitespace-nowrap px-4 py-3 text-xs text-muted">{r.poType === "VENDOR" ? "Vendor PO" : "Internal Placeholder"}</td>
+              <td className="whitespace-nowrap px-4 py-3 text-xs text-muted">{r.poType === "VENDOR" ? "Vendor Purchase Order" : "Internal Customer PO"}</td>
               <td className="whitespace-nowrap px-4 py-3 text-xs tabular-nums text-muted">{r.poDate ?? "—"}</td>
               <td className="px-4 py-3 text-ink-secondary">{r.customer.name}</td>
               <td className="px-4 py-3 text-muted">{r.vendor?.name ?? r.customer.name}</td>

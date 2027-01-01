@@ -36,10 +36,18 @@ export async function POST(request: Request, context: { params: Promise<{ entity
     const body = await request.json();
     let created: { id: string };
     if (entity === "customers") {
-      const data = customerSchema.parse(body);
+      const payload = { ...body };
+      if (!payload.customerCode) {
+        payload.customerCode = `CUST${Date.now().toString().slice(-8)}`;
+      }
+      const data = customerSchema.parse(payload);
       created = await prisma.customer.create({ data: { ...data, createdById: ctx.id, updatedById: ctx.id } });
     } else if (entity === "vendors") {
-      const data = vendorSchema.parse(body);
+      const payload = { ...body };
+      if (!payload.vendorCode) {
+        payload.vendorCode = `V${Date.now().toString().slice(-7)}`;
+      }
+      const data = vendorSchema.parse(payload);
       created = await prisma.vendor.create({ data: { ...data, createdById: ctx.id, updatedById: ctx.id } });
     } else if (entity === "products") {
       const data = productSchema.parse(body);
@@ -78,7 +86,7 @@ export async function PUT(request: Request, context: { params: Promise<{ entity:
     }
     if (entity === "vendors") {
       // Changing vendorCode never changes existing issued PO numbers (snapshot + basePoNumber immutable).
-      const data = vendorSchema.parse(body);
+      const data = vendorSchema.omit({ vendorCode: true }).parse(body);
       const updated = await prisma.vendor.update({ where: { id }, data: { ...data, updatedById: ctx.id } });
       await logAudit({ actorId: ctx.id, action: "VENDOR_UPDATED", entityType: entity, entityId: id, ...requestMeta(request) });
       return NextResponse.json(updated);

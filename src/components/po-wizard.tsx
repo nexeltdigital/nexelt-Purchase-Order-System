@@ -204,11 +204,13 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled }
         <div className="min-w-0 space-y-5">
           <Section step="1" title="Order Type & Parties" description="Select the document family and GST parties.">
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2"><Label htmlFor="po-type">PO Type</Label>
+              <div className="sm:col-span-2"><Label htmlFor="po-type" required>PO Type</Label>
                 <Select id="po-type" value={poType} onChange={(e) => setPoType(e.target.value as typeof poType)} disabled={!enabled}>
-                  <option value="VENDOR">Vendor PO — PO-[VND]-[YY]-[NNNNN]</option>
-                  <option value="INTERNAL_PLACEHOLDER">Internal Customer PO Reference — INT-[SRC]-[YY]-[NNNNN]</option>
-                </Select></div>
+                  <option value="VENDOR">Vendor Purchase Order</option>
+                  <option value="INTERNAL_PLACEHOLDER">Internal Customer PO</option>
+                </Select>
+                <p className="mt-1.5 text-xs text-muted">PO number will be generated automatically upon approval.</p>
+              </div>
               <div><Label>End Customer *</Label><SearchableSelect options={customers} value={customerId} onChange={selectCustomer} placeholder="Search customer..." disabled={!enabled} /></div>
               {poType === "VENDOR" && <div><Label>Vendor / Distributor *</Label><SearchableSelect options={vendors} value={vendorId} onChange={setVendorId} placeholder="Search vendor..." disabled={!enabled} /></div>}
               <div><Label htmlFor="pos-code">Place of Supply (State Code)</Label>
