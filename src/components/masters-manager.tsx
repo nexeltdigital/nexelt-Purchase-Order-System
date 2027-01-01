@@ -14,23 +14,36 @@ import {
   Textarea,
 } from "@/components/ui/primitives";
 
-const address = [
-  "name",
-  "legalName",
-  "gstin",
-  "addressLine1",
-  "addressLine2",
-  "city",
-  "state",
-  "stateCode",
-  "pinCode",
-  "country",
-  "contactPerson",
-  "phone",
-];
 const fields = {
-  customers: [...address, "billingEmail", "apEmail", "domain", "tenantAccountId", "notes"],
-  vendors: [...address, "addressLine3", "email", "defaultPaymentTerms", "notes"],
+  customers: [
+    "name",
+    "gstin",
+    "addressLine1",
+    "addressLine2",
+    "city",
+    "state",
+    "pinCode",
+    "country",
+    "phone",
+    "billingEmail",
+    "domain",
+    "tenantAccountId",
+    "notes",
+  ],
+  vendors: [
+    "name",
+    "gstin",
+    "addressLine1",
+    "addressLine2",
+    "city",
+    "state",
+    "pinCode",
+    "country",
+    "phone",
+    "email",
+    "defaultPaymentTerms",
+    "notes",
+  ],
   products: [
     "sku",
     "name",
@@ -62,7 +75,7 @@ const fields = {
 type Entity = keyof typeof fields;
 const required: Record<Entity, string[]> = {
   customers: ["name", "addressLine1", "city", "state", "country"],
-  vendors: ["name", "addressLine1", "city", "state", "country", "gstin", "stateCode", "defaultPaymentTerms"],
+  vendors: ["name", "gstin", "addressLine1", "city", "state", "country", "defaultPaymentTerms"],
   products: ["sku", "name", "servicePlatform", "defaultUnit", "defaultPurchaseRate", "defaultGstRate"],
   users: fields.users,
   company: fields.company.filter((k) => k !== "pdfFooterText"),

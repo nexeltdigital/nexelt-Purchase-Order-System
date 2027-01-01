@@ -114,8 +114,9 @@ async function mutate(request: Request, { params }: Context, create: boolean) {
           if (entity === "products") return tx.product.create({ data: { ...product.parse(body), ...authors } });
           if (entity === "vendors") {
             const data = vendor.parse(body);
+            const stateCode = data.gstin.slice(0, 2);
             return tx.vendor.create({
-              data: { ...data, ...authors, deactivatedAt: data.isActive ? null : new Date() },
+              data: { ...data, stateCode, ...authors, deactivatedAt: data.isActive ? null : new Date() },
             });
           }
           const data = customer.parse(body);
@@ -144,10 +145,14 @@ async function mutate(request: Request, { params }: Context, create: boolean) {
             where,
             data: { ...customer.omit({ customerCode: true, isActive: true }).parse(fields), ...by },
           });
-        return tx.vendor.update({
-          where,
-          data: { ...vendor.omit({ vendorCode: true, isActive: true }).parse(fields), ...by },
-        });
+        {
+          const data = vendor.omit({ vendorCode: true, isActive: true }).parse(fields);
+          const stateCode = data.gstin.slice(0, 2);
+          return tx.vendor.update({
+            where,
+            data: { ...data, stateCode, ...by },
+          });
+        }
       }
       const row = await save();
       const event = create ? "CREATED" : body.action ? String(body.action).toUpperCase() + "D" : "UPDATED";
