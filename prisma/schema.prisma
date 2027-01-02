@@ -31,6 +31,8 @@ enum PoStatus {
   PENDING_APPROVAL
   APPROVED
   CANCELLED
+  CHANGES_REQUESTED
+  REJECTED
 }
 
 enum SequenceFamily {
@@ -72,6 +74,11 @@ enum ApprovalAction {
   CANCEL
   REVISE
   ISSUE
+  REQUEST_CHANGES
+  REJECT
+  RESUBMIT
+  ADMIN_EDIT
+  CREATOR_EDIT
 }
 
 enum BackupKind {

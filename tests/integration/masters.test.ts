@@ -27,12 +27,13 @@ describe("isolated MySQL master persistence", () => {
       state: "Gujarat",
       stateCode: "24",
     };
+    const { stateCode, ...customerParty } = party;
     const customer = await prisma.customer.create({
-      data: { ...author, ...customerSchema.parse({ ...party, customerCode: "C" + tag, billingEmail: "" }) },
+      data: { ...author, ...customerSchema.parse({ ...customerParty, customerCode: "C" + tag, billingEmail: "" }) },
     });
     expect(customer.billingEmail).toBeNull();
     const vendor = await prisma.vendor.create({
-      data: { ...author, ...vendorSchema.parse({ ...party, vendorCode: "V" + tag, gstin: "24abcde1234f1z5" }) },
+      data: { ...author, stateCode, ...vendorSchema.parse({ ...customerParty, vendorCode: "V" + tag, gstin: "24abcde1234f1z5" }) },
     });
     expect(vendor.gstin).toBe("24ABCDE1234F1Z5");
     const data = {

@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission, PERMISSIONS } from "@/lib/rbac";
 import { apiError, assertSameOrigin } from "@/lib/api";
-import { softDeleteDraft, updateDraftPo } from "@/lib/po-service";
+import {
+  softDeleteDraft,
+  updateChangesRequestedPo,
+  updateDraftPo,
+  updatePendingPo,
+} from "@/lib/po-service";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   try {
@@ -28,10 +33,25 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     assertSameOrigin(request);
-    const ctx = await requirePermission(PERMISSIONS.EDIT_DRAFT);
+    const ctx = await requirePermission(PERMISSIONS.VIEW);
     const { id } = await context.params;
-    const po = await updateDraftPo(ctx, id, await request.json());
-    return NextResponse.json({ id: po.id, status: po.status });
+    const po = await prisma.purchaseOrder.findUnique({ where: { id }, select: { status: true, softDeletedAt: true } });
+    if (!po || po.softDeletedAt) return NextResponse.json({ error: "Purchase order not found" }, { status: 404 });
+    const body = await request.json();
+    const updated = po.status === "DRAFT"
+      ? await updateDraftPo(ctx, id, body)
+      : po.status === "PENDING_APPROVAL"
+        ? await updatePendingPo(ctx, id, body)
+        : po.status === "CHANGES_REQUESTED"
+          ? await updateChangesRequestedPo(ctx, id, body)
+          : null;
+    if (!updated) {
+      return NextResponse.json(
+        { error: "Only drafts, pending approval POs, and POs with requested changes can be edited; issued POs require a revision" },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json({ id: updated.id, status: updated.status });
   } catch (error) {
     return apiError(error);
   }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSubscriptionEndBeforeStart, isValidIsoDate } from "@/lib/subscription-dates";
 
 const email = z.string().trim().max(191).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Invalid email address");
 const dateStr = z.iso.date("Enter a valid date");
@@ -74,7 +75,7 @@ export const companySchema = z.strictObject({
   pdfFooterText: z.string().trim().max(500).optional(),
 });
 
-export const draftItemSchema = z.strictObject({
+export const draftItemFields = z.strictObject({
   lineNo: z.number().int().min(1).max(500),
   description: z.string().trim().min(2).max(500),
   sku: z.string().trim().max(64).optional().nullable(),
@@ -86,6 +87,18 @@ export const draftItemSchema = z.strictObject({
   subscriptionEndDate: dateStr.optional().nullable(),
   subscriptionTerm: z.string().trim().max(120).optional().nullable(),
   autoRenew: z.boolean().default(false),
+});
+
+export const draftItemSchema = draftItemFields.superRefine((item, ctx) => {
+  if (item.subscriptionStartDate && !isValidIsoDate(item.subscriptionStartDate)) {
+    ctx.addIssue({ code: "custom", path: ["subscriptionStartDate"], message: "Enter a valid subscription start date" });
+  }
+  if (item.subscriptionEndDate && !isValidIsoDate(item.subscriptionEndDate)) {
+    ctx.addIssue({ code: "custom", path: ["subscriptionEndDate"], message: "Enter a valid subscription end date" });
+  }
+  if (isSubscriptionEndBeforeStart(item.subscriptionStartDate, item.subscriptionEndDate)) {
+    ctx.addIssue({ code: "custom", path: ["subscriptionEndDate"], message: "Subscription end date cannot be earlier than the start date" });
+  }
 });
 
 export const poInputSchema = z.strictObject({
@@ -119,6 +132,10 @@ export const poInputSchema = z.strictObject({
   if (v.customerPoAvailability === "ORIGINAL" && !v.originalPoNumber) {
     ctx.addIssue({ code: "custom", path: ["originalPoNumber"], message: "Original customer PO number is required" });
   }
+});
+
+export const reviewReasonSchema = z.strictObject({
+  reason: z.string().trim().min(3, "Enter a reason (at least 3 characters)").max(500, "Reason must be 500 characters or fewer"),
 });
 
 export const sequenceSettingsSchema = z.strictObject({

@@ -2,22 +2,48 @@ import { notFound } from "next/navigation";
 import { toDateInput } from "@/lib/utils";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requirePermission, PERMISSIONS } from "@/lib/rbac";
+import { AuthorizationError, hasPermission, requirePermission, PERMISSIONS } from "@/lib/rbac";
 import { PoWizard } from "@/components/po-wizard";
 
 export const dynamic = "force-dynamic";
 
-export default async function NewPurchaseOrderPage({ searchParams }: { searchParams: Promise<{ draft?: string }> }) {
-  const { draft } = await searchParams;
-  const ctx = await requirePermission(draft ? PERMISSIONS.EDIT_DRAFT : PERMISSIONS.CREATE_PO);
-  if (draft && !z.uuid().safeParse(draft).success) notFound();
-  const po = draft
+export default async function NewPurchaseOrderPage({ searchParams }: {
+  searchParams: Promise<{ draft?: string; edit?: string }>;
+}) {
+  const { draft, edit } = await searchParams;
+  const requested = edit ?? draft;
+  if (requested && !z.uuid().safeParse(requested).success) notFound();
+
+  const ctx = await requirePermission(
+    edit ? PERMISSIONS.VIEW : draft ? PERMISSIONS.EDIT_DRAFT : PERMISSIONS.CREATE_PO,
+  );
+  const po = requested
     ? await prisma.purchaseOrder.findFirst({
-        where: { id: draft, status: "DRAFT", softDeletedAt: null },
+        where: edit
+          ? { id: edit, status: { in: ["PENDING_APPROVAL", "CHANGES_REQUESTED"] }, softDeletedAt: null, basePoNumber: null }
+          : { id: draft, status: "DRAFT", softDeletedAt: null },
         include: { customerPoRef: true, draftItems: { orderBy: { lineNo: "asc" } } },
       })
     : null;
-  if (draft && !po) notFound();
+  if (requested && !po) notFound();
+
+  let editMode: "pending" | "changes" | undefined;
+  if (edit && po) {
+    if (po.status === "PENDING_APPROVAL") {
+      if (!hasPermission(ctx, PERMISSIONS.APPROVE_PO)) {
+        throw new AuthorizationError(403, "Only a Master Admin may edit a PO pending approval");
+      }
+      editMode = "pending";
+    } else if (po.status === "CHANGES_REQUESTED") {
+      if (po.createdById !== ctx.id && !hasPermission(ctx, PERMISSIONS.APPROVE_PO)) {
+        throw new AuthorizationError(403, "Only the original creator or a Master Admin may correct this PO");
+      }
+      editMode = "changes";
+    } else {
+      notFound();
+    }
+  }
+
   const initial = po
     ? {
         id: po.id,
@@ -61,11 +87,15 @@ export default async function NewPurchaseOrderPage({ searchParams }: { searchPar
     prisma.product.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
     prisma.orderAction.findMany({ where: { isActive: true }, orderBy: { sortOrder: "asc" } }),
   ]);
+  const permitted = editMode
+    ? true // authorization checked above against PO status and creator identity
+    : ctx.permissions.has(draft ? PERMISSIONS.EDIT_DRAFT : PERMISSIONS.CREATE_PO);
   return (
     <PoWizard
-      key={draft ?? "new"}
+      key={requested ?? "new"}
       initial={initial}
-      enabled={ctx.permissions.has(draft ? PERMISSIONS.EDIT_DRAFT : PERMISSIONS.CREATE_PO)}
+      editMode={editMode}
+      enabled={permitted}
       customers={customers.map((c) => ({
         value: c.id,
         label: c.name,

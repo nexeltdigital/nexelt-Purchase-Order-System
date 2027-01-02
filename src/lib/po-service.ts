@@ -4,7 +4,11 @@ import { calculateOrder, determineTaxTreatment, type TaxTreatment, type LineFina
 import { formatPoNumber, allocatePoNumber } from "@/lib/numbering";
 import { formatPoDate, parseBusinessDate, toDateInput } from "@/lib/utils";
 import { logAudit } from "@/lib/audit";
-import { AuthorizationError, PERMISSIONS, requirePermission, type AuthContext } from "@/lib/rbac";
+import { AuthorizationError, PERMISSIONS, type AuthContext, type PermissionCode } from "@/lib/rbac-core";
+
+function requirePermission(ctx: AuthContext, permission: PermissionCode): void {
+  if (!ctx.permissions.has(permission)) throw new AuthorizationError(403, "Forbidden");
+}
 import { poInputSchema, type PoInput } from "@/lib/validation";
 import type {
   CompanySnapshot,
@@ -109,7 +113,7 @@ function financialSnapshot(totals: TotalsResult): FinancialSnapshot {
 }
 
 export async function createDraftPo(ctx: AuthContext, rawInput: unknown) {
-  await requirePermission(PERMISSIONS.CREATE_PO);
+  requirePermission(ctx, PERMISSIONS.CREATE_PO);
   const input = poInputSchema.parse(rawInput);
 
   const [company, customer, vendor, settings] = await Promise.all([
@@ -203,21 +207,54 @@ export async function createDraftPo(ctx: AuthContext, rawInput: unknown) {
   return po;
 }
 
-export async function updateDraftPo(ctx: AuthContext, poId: string, rawInput: unknown) {
-  await requirePermission(PERMISSIONS.EDIT_DRAFT);
-  const input = poInputSchema.parse(rawInput);
-  const existing = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
-  if (!existing) throw new PoWorkflowError(404, "Purchase order not found");
-  if (existing.status !== "DRAFT" || existing.softDeletedAt) {
-    throw new PoWorkflowError(409, "Only active drafts can be edited; issued POs require a revision");
-  }
+type EditablePo = Prisma.PurchaseOrderGetPayload<{ include: { draftItems: true } }>;
 
+function editableAuditValues(po: Omit<EditablePo, "draftItems"> & { draftItems?: EditablePo["draftItems"] }) {
+  return {
+    status: po.status,
+    poType: po.poType,
+    customerId: po.customerId,
+    vendorId: po.vendorId,
+    poDate: po.poDate?.toISOString() ?? null,
+    deliveryDue: po.deliveryDue?.toISOString() ?? null,
+    paymentTerms: po.paymentTerms,
+    currency: po.currency,
+    servicePlatform: po.servicePlatform,
+    tenantAccountId: po.tenantAccountId,
+    orderAction: po.orderAction,
+    domain: po.domain,
+    taxTreatment: po.taxTreatment,
+    placeOfSupplyStateCode: po.placeOfSupplyStateCode,
+    subtotal: po.subtotal.toString(),
+    gstAmount: po.gstAmount.toString(),
+    grandTotal: po.grandTotal.toString(),
+    amountInWords: po.amountInWords,
+    notes: po.notes,
+    items: (po.draftItems ?? []).map((i) => ({
+      lineNo: i.lineNo,
+      description: i.description,
+      sku: i.sku,
+      quantity: i.quantity.toString(),
+      unit: i.unit,
+      unitRate: i.unitRate.toString(),
+      taxRate: i.taxRate.toString(),
+      amount: i.amount.toString(),
+      subscriptionStartDate: i.subscriptionStartDate?.toISOString() ?? null,
+      subscriptionEndDate: i.subscriptionEndDate?.toISOString() ?? null,
+      subscriptionTerm: i.subscriptionTerm,
+      autoRenew: i.autoRenew,
+    })),
+  };
+}
+
+/** Server-side decimal recalculation for editable (unissued) POs only. */
+async function applyEditablePoUpdate(tx: Tx, existing: EditablePo, input: PoInput) {
   const [customer, vendor] = await Promise.all([
-    prisma.customer.findUnique({ where: { id: input.customerId } }),
-    input.vendorId ? prisma.vendor.findUnique({ where: { id: input.vendorId } }) : Promise.resolve(null),
+    tx.customer.findUnique({ where: { id: input.customerId } }),
+    input.vendorId ? tx.vendor.findUnique({ where: { id: input.vendorId } }) : Promise.resolve(null),
   ]);
   if (!customer?.isActive) throw new PoWorkflowError(409, "Select an active customer");
-  if(input.poType==="VENDOR"&&!vendor?.isActive) throw new PoWorkflowError(409,"Select an active vendor");
+  if (input.poType === "VENDOR" && !vendor?.isActive) throw new PoWorkflowError(409, "Select an active vendor");
 
   const treatment = determineTaxTreatment({
     supplierStateCode: vendor?.stateCode,
@@ -227,71 +264,215 @@ export async function updateDraftPo(ctx: AuthContext, poId: string, rawInput: un
   });
   const { totals, computedLines } = computeLineSnapshots(input, treatment);
 
-  const updated = await prisma.$transaction(async (tx) => {
-    await tx.purchaseOrder.update({where:{id:poId,status:"DRAFT",softDeletedAt:null,updatedAt:existing.updatedAt},data:{updatedAt:new Date()}});
-    if (existing.customerPoReferenceId) {
-      await tx.customerPOReference.update({
-        where: { id: existing.customerPoReferenceId },
-        data: {
-          customerId:customer.id,
-          kind: input.customerPoAvailability === "ORIGINAL" ? "ORIGINAL" : "PLACEHOLDER",
-          originalPoNumber: input.customerPoAvailability === "ORIGINAL" ? input.originalPoNumber ?? null : null,
-          originalPoDate: input.customerPoAvailability === "ORIGINAL" && input.originalPoDate
-            ? parseBusinessDate(input.originalPoDate) : null,
-          sourceCode: input.customerPoAvailability === "PLACEHOLDER" ? input.placeholderSource : null,
-          sourceReference: input.sourceReference ?? null,
-        },
-      });
-    }
-    await tx.purchaseOrderDraftItem.deleteMany({ where: { purchaseOrderId: poId } });
-    return tx.purchaseOrder.update({
-      where: { id: poId },
+  if (existing.customerPoReferenceId) {
+    await tx.customerPOReference.update({
+      where: { id: existing.customerPoReferenceId },
       data: {
-        poType: input.poType,
         customerId: customer.id,
-        vendorId: vendor?.id ?? null,
-        sourceCode: input.placeholderSource ?? null,
+        kind: input.customerPoAvailability === "ORIGINAL" ? "ORIGINAL" : "PLACEHOLDER",
+        originalPoNumber: input.customerPoAvailability === "ORIGINAL" ? input.originalPoNumber ?? null : null,
+        originalPoDate: input.customerPoAvailability === "ORIGINAL" && input.originalPoDate
+          ? parseBusinessDate(input.originalPoDate) : null,
+        sourceCode: input.customerPoAvailability === "PLACEHOLDER" ? input.placeholderSource : null,
         sourceReference: input.sourceReference ?? null,
-        poDate: parseBusinessDate(input.poDate),
-        deliveryDue: parseBusinessDate(input.deliveryDue),
-        paymentTerms: input.paymentTerms,
-        currency: input.currency,
-        servicePlatform: input.servicePlatform ?? null,
-        tenantAccountId: input.tenantAccountId ?? null,
-        orderAction: input.orderAction ?? null,
-        domain: input.domain ?? null,
-        taxTreatment: treatment,
-        placeOfSupplyStateCode: input.placeOfSupplyStateCode ?? customer.stateCode ?? null,
-        subtotal: totals.subtotal,
-        gstAmount: totals.gstAmount,
-        grandTotal: totals.grandTotal,
-        amountInWords: totals.amountInWords,
-        notes: input.notes ?? null,
-        draftItems: {
-          create: input.items.map((item, index) => ({
-            lineNo: item.lineNo || index + 1,
-            description: item.description,
-            sku: item.sku ?? null,
-            quantity: item.quantity,
-            unit: item.unit,
-            unitRate: item.unitRate,
-            taxRate: item.taxRate,
-            amount: computedLines[index]!.amount,
-            subscriptionStartDate: parseBusinessDate(item.subscriptionStartDate),
-            subscriptionEndDate: parseBusinessDate(item.subscriptionEndDate),
-            subscriptionTerm: item.subscriptionTerm ?? null,
-            autoRenew: item.autoRenew,
-          })),
-        },
       },
     });
+  }
+  // Draft lines are working copies; issued revision snapshots are never touched.
+  await tx.purchaseOrderDraftItem.deleteMany({ where: { purchaseOrderId: existing.id } });
+  const updated = await tx.purchaseOrder.update({
+    where: { id: existing.id, status: existing.status, softDeletedAt: null, updatedAt: existing.updatedAt },
+    data: {
+      poType: input.poType,
+      customerId: customer.id,
+      vendorId: vendor?.id ?? null,
+      sourceCode: input.placeholderSource ?? null,
+      sourceReference: input.sourceReference ?? null,
+      poDate: parseBusinessDate(input.poDate),
+      deliveryDue: parseBusinessDate(input.deliveryDue),
+      paymentTerms: input.paymentTerms,
+      currency: input.currency,
+      servicePlatform: input.servicePlatform ?? null,
+      tenantAccountId: input.tenantAccountId ?? null,
+      orderAction: input.orderAction ?? null,
+      domain: input.domain ?? null,
+      taxTreatment: treatment,
+      placeOfSupplyStateCode: input.placeOfSupplyStateCode ?? customer.stateCode ?? null,
+      subtotal: totals.subtotal,
+      gstAmount: totals.gstAmount,
+      grandTotal: totals.grandTotal,
+      amountInWords: totals.amountInWords,
+      notes: input.notes ?? null,
+      draftItems: {
+        create: input.items.map((item, index) => ({
+          lineNo: item.lineNo || index + 1,
+          description: item.description,
+          sku: item.sku ?? null,
+          quantity: item.quantity,
+          unit: item.unit,
+          unitRate: item.unitRate,
+          taxRate: item.taxRate,
+          amount: computedLines[index]!.amount,
+          subscriptionStartDate: parseBusinessDate(item.subscriptionStartDate),
+          subscriptionEndDate: parseBusinessDate(item.subscriptionEndDate),
+          subscriptionTerm: item.subscriptionTerm ?? null,
+          autoRenew: item.autoRenew,
+        })),
+      },
+    },
   });
-  await logAudit({ actorId: ctx.id, action: "PO_DRAFT_UPDATED", entityType: "PurchaseOrder", entityId: poId, previousValues: { grandTotal: existing.grandTotal.toString() }, newValues: { grandTotal: totals.grandTotal } });
+  return updated;
+}
+
+async function loadEditablePo(poId: string, allowedStatuses: readonly ("DRAFT" | "PENDING_APPROVAL" | "CHANGES_REQUESTED")[]): Promise<EditablePo> {
+  const existing = await prisma.purchaseOrder.findUnique({ where: { id: poId }, include: { draftItems: true } });
+  if (!existing || existing.softDeletedAt) throw new PoWorkflowError(404, "Purchase order not found");
+  if (!allowedStatuses.includes(existing.status as never)) {
+    throw new PoWorkflowError(409, "This purchase order cannot be edited in its current status; issued POs require a revision");
+  }
+  if (existing.basePoNumber) {
+    throw new PoWorkflowError(409, "Issued purchase orders cannot be edited directly; create a revision instead");
+  }
+  return existing;
+}
+
+export async function updateDraftPo(ctx: AuthContext, poId: string, rawInput: unknown) {
+  requirePermission(ctx, PERMISSIONS.EDIT_DRAFT);
+  const input = poInputSchema.parse(rawInput);
+  const existing = await loadEditablePo(poId, ["DRAFT"]);
+  const updated = await prisma.$transaction((tx) => applyEditablePoUpdate(tx, existing, input));
+  await logAudit({
+    actorId: ctx.id, action: "PO_DRAFT_UPDATED", entityType: "PurchaseOrder", entityId: poId,
+    previousValues: editableAuditValues(existing),
+    newValues: { ...editableAuditValues(updated), items: input.items.map((i) => ({ lineNo: i.lineNo, description: i.description, sku: i.sku, quantity: i.quantity, unitRate: i.unitRate, taxRate: i.taxRate })) },
+  });
+  return updated;
+}
+
+/** Master Admin edit of a pending approval PO. Status stays PENDING_APPROVAL; approval is still required. */
+export async function updatePendingPo(ctx: AuthContext, poId: string, rawInput: unknown) {
+  requirePermission(ctx, PERMISSIONS.APPROVE_PO);
+  const input = poInputSchema.parse(rawInput);
+  const existing = await loadEditablePo(poId, ["PENDING_APPROVAL"]);
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await applyEditablePoUpdate(tx, existing, input);
+    await tx.purchaseOrderApproval.create({
+      data: { poId, action: "ADMIN_EDIT", actorId: ctx.id, comment: "Master Admin corrected pending PO; approval still required" },
+    });
+    return result;
+  });
+  await logAudit({
+    actorId: ctx.id, action: "PO_PENDING_ADMIN_EDITED", entityType: "PurchaseOrder", entityId: poId,
+    previousValues: editableAuditValues(existing),
+    newValues: { ...editableAuditValues(updated), items: input.items.map((i) => ({ lineNo: i.lineNo, description: i.description, sku: i.sku, quantity: i.quantity, unitRate: i.unitRate, taxRate: i.taxRate })) },
+  });
+  return updated;
+}
+
+/** Original creator (or Master Admin) corrects a PO returned with CHANGES_REQUESTED. */
+export async function updateChangesRequestedPo(ctx: AuthContext, poId: string, rawInput: unknown) {
+  requirePermission(ctx, PERMISSIONS.VIEW);
+  const input = poInputSchema.parse(rawInput);
+  const existing = await loadEditablePo(poId, ["CHANGES_REQUESTED"]);
+  if (existing.createdById !== ctx.id && !ctx.permissions.has(PERMISSIONS.APPROVE_PO)) {
+    throw new AuthorizationError(403, "Only the original creator or a Master Admin may correct this purchase order");
+  }
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await applyEditablePoUpdate(tx, existing, input);
+    await tx.purchaseOrderApproval.create({
+      data: { poId, action: "CREATOR_EDIT", actorId: ctx.id, comment: "Corrections saved; awaiting resubmission" },
+    });
+    return result;
+  });
+  await logAudit({
+    actorId: ctx.id, action: "PO_CHANGES_CORRECTED", entityType: "PurchaseOrder", entityId: poId,
+    previousValues: editableAuditValues(existing),
+    newValues: { ...editableAuditValues(updated), items: input.items.map((i) => ({ lineNo: i.lineNo, description: i.description, sku: i.sku, quantity: i.quantity, unitRate: i.unitRate, taxRate: i.taxRate })) },
+  });
+  return updated;
+}
+
+export async function requestChangesPo(ctx: AuthContext, poId: string, reason: string) {
+  requirePermission(ctx, PERMISSIONS.APPROVE_PO);
+  const trimmed = reason?.trim() ?? "";
+  if (trimmed.length < 3 || trimmed.length > 500) throw new PoWorkflowError(400, "A correction reason (3-500 characters) is required");
+  const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
+  if (!po || po.softDeletedAt) throw new PoWorkflowError(404, "Purchase order not found");
+  if (po.status !== "PENDING_APPROVAL" || po.basePoNumber) {
+    throw new PoWorkflowError(409, "Only unissued POs pending approval can be returned for changes");
+  }
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await tx.purchaseOrder.update({
+      where: { id: poId, status: "PENDING_APPROVAL", softDeletedAt: null },
+      data: { status: "CHANGES_REQUESTED" },
+    });
+    await tx.purchaseOrderApproval.create({
+      data: { poId, action: "REQUEST_CHANGES", actorId: ctx.id, comment: trimmed },
+    });
+    return result;
+  });
+  await logAudit({
+    actorId: ctx.id, action: "PO_CHANGES_REQUESTED", entityType: "PurchaseOrder", entityId: poId,
+    previousValues: { status: po.status }, newValues: { status: "CHANGES_REQUESTED", reason: trimmed },
+  });
+  return updated;
+}
+
+export async function rejectPo(ctx: AuthContext, poId: string, reason: string) {
+  requirePermission(ctx, PERMISSIONS.APPROVE_PO);
+  const trimmed = reason?.trim() ?? "";
+  if (trimmed.length < 3 || trimmed.length > 500) throw new PoWorkflowError(400, "A rejection reason (3-500 characters) is required");
+  const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
+  if (!po || po.softDeletedAt) throw new PoWorkflowError(404, "Purchase order not found");
+  if (!["PENDING_APPROVAL", "CHANGES_REQUESTED"].includes(po.status) || po.basePoNumber) {
+    throw new PoWorkflowError(409, "Only unissued POs awaiting approval or correction can be rejected");
+  }
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await tx.purchaseOrder.update({
+      where: { id: poId, status: po.status, softDeletedAt: null },
+      data: { status: "REJECTED" },
+    });
+    await tx.purchaseOrderApproval.create({
+      data: { poId, action: "REJECT", actorId: ctx.id, comment: trimmed },
+    });
+    return result;
+  });
+  await logAudit({
+    actorId: ctx.id, action: "PO_REJECTED", entityType: "PurchaseOrder", entityId: poId,
+    previousValues: { status: po.status }, newValues: { status: "REJECTED", reason: trimmed },
+  });
+  return updated;
+}
+
+export async function resubmitPo(ctx: AuthContext, poId: string) {
+  requirePermission(ctx, PERMISSIONS.VIEW);
+  const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
+  if (!po || po.softDeletedAt) throw new PoWorkflowError(404, "Purchase order not found");
+  if (po.status !== "CHANGES_REQUESTED") {
+    throw new PoWorkflowError(409, "Only POs with requested changes can be resubmitted");
+  }
+  if (po.createdById !== ctx.id && !ctx.permissions.has(PERMISSIONS.APPROVE_PO)) {
+    throw new AuthorizationError(403, "Only the original creator or a Master Admin may resubmit this purchase order");
+  }
+  const updated = await prisma.$transaction(async (tx) => {
+    const result = await tx.purchaseOrder.update({
+      where: { id: poId, status: "CHANGES_REQUESTED", softDeletedAt: null },
+      data: { status: "PENDING_APPROVAL", submittedAt: new Date() },
+    });
+    await tx.purchaseOrderApproval.create({
+      data: { poId, action: "RESUBMIT", actorId: ctx.id, comment: "Resubmitted for approval" },
+    });
+    return result;
+  });
+  await logAudit({
+    actorId: ctx.id, action: "PO_RESUBMITTED", entityType: "PurchaseOrder", entityId: poId,
+    previousValues: { status: po.status }, newValues: { status: "PENDING_APPROVAL" },
+  });
   return updated;
 }
 
 export async function submitPo(ctx: AuthContext, poId: string) {
-  await requirePermission(PERMISSIONS.SUBMIT_PO);
+  requirePermission(ctx, PERMISSIONS.SUBMIT_PO);
   const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
   if (!po) throw new PoWorkflowError(404, "Purchase order not found");
   if (po.status !== "DRAFT" || po.softDeletedAt) {
@@ -484,7 +665,7 @@ async function persistRevision(
  * PDF generation happens afterwards (idempotent retry; never re-issues).
  */
 export async function approveAndIssuePo(ctx: AuthContext, poId: string) {
-  await requirePermission(PERMISSIONS.APPROVE_PO);
+  requirePermission(ctx, PERMISSIONS.APPROVE_PO);
 
   const result = await prisma.$transaction(async (tx) => {
     const po = await tx.purchaseOrder.findUniqueOrThrow({
@@ -623,7 +804,7 @@ export async function approveAndIssuePo(ctx: AuthContext, poId: string) {
 
 /** Create a new revision without modifying or deleting the original revision/PDF. */
 export async function createRevision(ctx: AuthContext, poId: string, rawInput: unknown, reason: string) {
-  await requirePermission(PERMISSIONS.REVISE_PO);
+  requirePermission(ctx, PERMISSIONS.REVISE_PO);
   if (!reason?.trim()) throw new PoWorkflowError(400, "Revision reason is required");
   const input = poInputSchema.parse(rawInput);
 
@@ -703,7 +884,7 @@ export async function createRevision(ctx: AuthContext, poId: string, rawInput: u
 
 /** Status-based cancellation only. Never deletes the PO or alters archived PDFs. */
 export async function cancelPo(ctx: AuthContext, poId: string, reason: string) {
-  await requirePermission(PERMISSIONS.CANCEL_PO);
+  requirePermission(ctx, PERMISSIONS.CANCEL_PO);
   if (!reason?.trim()) throw new PoWorkflowError(400, "Cancellation reason is required");
   const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
   if (!po) throw new PoWorkflowError(404, "Purchase order not found");
@@ -721,7 +902,7 @@ export async function cancelPo(ctx: AuthContext, poId: string, reason: string) {
 }
 
 export async function duplicatePo(ctx: AuthContext, sourcePoId: string) {
-  await requirePermission(PERMISSIONS.CREATE_PO);
+  requirePermission(ctx, PERMISSIONS.CREATE_PO);
   const source = await prisma.purchaseOrder.findUnique({
     where: { id: sourcePoId },
     include: { draftItems: { orderBy: { lineNo: "asc" } }, revisions: { orderBy: { revisionNo: "desc" }, take: 1, include: { items: { orderBy: { lineNo: "asc" } } } } },
@@ -774,7 +955,7 @@ export async function duplicatePo(ctx: AuthContext, sourcePoId: string) {
 
 /** Soft-delete DRAFTs only. No API exists to delete issued POs. */
 export async function softDeleteDraft(ctx: AuthContext, poId: string) {
-  await requirePermission(PERMISSIONS.EDIT_DRAFT);
+  requirePermission(ctx, PERMISSIONS.EDIT_DRAFT);
   const po = await prisma.purchaseOrder.findUnique({ where: { id: poId } });
   if (!po) throw new PoWorkflowError(404, "Purchase order not found");
   if (po.status !== "DRAFT") {

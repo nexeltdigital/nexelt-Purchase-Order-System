@@ -2,23 +2,28 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Send, Ban, Copy, GitBranch, Upload, Trash2, FileText, AlertCircle } from "lucide-react";
+import { CheckCircle2, Send, Ban, Copy, GitBranch, Upload, Trash2, FileText, AlertCircle, Pencil, RotateCcw, MessageSquareWarning } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, Input, Label, Dialog, DialogContent, DialogDescription } from "@/components/ui/primitives";
 import { PoRevisionDialog } from "@/components/po-revision-dialog";
 
-export function PoActions({ poId, status, permissions }: {
-  poId: string; status: string; permissions: string[];
+type DialogKind = "" | "cancel" | "delete" | "request-changes" | "reject";
+
+export function PoActions({ poId, status, permissions, isCreator = false }: {
+  poId: string; status: string; permissions: string[]; isCreator?: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [dialog, setDialog] = useState<"" | "cancel" | "delete">("");
+  const [dialog, setDialog] = useState<DialogKind>("");
   const [revisionOpen, setRevisionOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [file, setFile] = useState<File | null>(null);
 
   const can = (p: string) => permissions.includes(p);
+  const canAdminEdit = can("po.approve");
+  const canCorrect = status === "CHANGES_REQUESTED" && (isCreator || canAdminEdit);
+
   async function call(url: string, method: string, body?: unknown) {
     if (busy) return false;
     setError(""); setBusy(url);
@@ -40,8 +45,16 @@ export function PoActions({ poId, status, permissions }: {
   async function confirmDialog() {
     const ok = dialog === "cancel"
       ? await call(`/api/po/${poId}/cancel`, "POST", { reason })
-      : await call(`/api/po/${poId}`, "DELETE");
+      : dialog === "request-changes"
+        ? await call(`/api/po/${poId}/request-changes`, "POST", { reason })
+        : dialog === "reject"
+          ? await call(`/api/po/${poId}/reject`, "POST", { reason })
+          : await call(`/api/po/${poId}`, "DELETE");
     if (ok) { setDialog(""); setReason(""); }
+  }
+
+  function openDialog(next: DialogKind) {
+    setError(""); setReason(""); setDialog(next);
   }
 
   async function upload(e: React.FormEvent<HTMLFormElement>) {
@@ -62,9 +75,15 @@ export function PoActions({ poId, status, permissions }: {
 
   const primary = status === "DRAFT" && can("po.submit")
     ? { label: "Submit for Approval", icon: Send, run: () => call(`/api/po/${poId}/submit`, "POST") }
-    : status === "PENDING_APPROVAL" && can("po.approve")
+    : status === "PENDING_APPROVAL" && canAdminEdit
       ? { label: "Approve & Issue", icon: CheckCircle2, run: () => call(`/api/po/${poId}/approve`, "POST") }
       : null;
+
+  const dialogTitle = dialog === "cancel" ? "Cancel Purchase Order"
+    : dialog === "request-changes" ? "Request Changes"
+      : dialog === "reject" ? "Reject Purchase Order" : "Soft-Delete Draft";
+
+  const needsReason = dialog === "cancel" || dialog === "request-changes" || dialog === "reject";
 
   return (
     <div className="space-y-3">
@@ -77,11 +96,16 @@ export function PoActions({ poId, status, permissions }: {
           </Button>
         )}
         {status==="DRAFT"&&can("po.edit_draft")&&<Button asChild variant="outline" size="sm"><a href={"/purchase-orders/new?draft="+poId}>Edit Draft</a></Button>}
-        {["DRAFT","PENDING_APPROVAL"].includes(status)&&<Button asChild variant="outline" size="sm"><a href={`/api/po/${poId}/preview`} target="_blank" rel="noreferrer"><FileText className="h-4 w-4" /> Draft Preview</a></Button>}
+        {status==="PENDING_APPROVAL"&&canAdminEdit&&<Button asChild variant="outline" size="sm"><a href={"/purchase-orders/new?edit="+poId}><Pencil className="h-4 w-4" /> Edit PO</a></Button>}
+        {status==="PENDING_APPROVAL"&&canAdminEdit&&<Button variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => openDialog("request-changes")}><MessageSquareWarning className="h-4 w-4" /> Request Changes</Button>}
+        {["PENDING_APPROVAL","CHANGES_REQUESTED"].includes(status)&&canAdminEdit&&<Button variant="destructive" size="sm" disabled={Boolean(busy)} onClick={() => openDialog("reject")}><Ban className="h-4 w-4" /> Reject</Button>}
+        {canCorrect&&<Button asChild variant="outline" size="sm"><a href={"/purchase-orders/new?edit="+poId}><Pencil className="h-4 w-4" /> Edit & Correct</a></Button>}
+        {canCorrect&&<Button variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => call(`/api/po/${poId}/resubmit`, "POST")}><RotateCcw className="h-4 w-4" /> Resubmit for Approval</Button>}
+        {["DRAFT","PENDING_APPROVAL","CHANGES_REQUESTED","REJECTED"].includes(status)&&<Button asChild variant="outline" size="sm"><a href={`/api/po/${poId}/preview`} target="_blank" rel="noreferrer"><FileText className="h-4 w-4" /> Draft Preview</a></Button>}
         {status === "APPROVED" && can("po.revise") && <Button variant="outline" size="sm" onClick={() => setRevisionOpen(true)}><GitBranch className="h-4 w-4" /> Create Revision</Button>}
         {can("po.create") && <Button variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => call(`/api/po/${poId}/duplicate`, "POST")}><Copy className="h-4 w-4" /> Duplicate as Draft</Button>}
-        {status === "APPROVED" && can("po.cancel") && <Button variant="destructive" size="sm" onClick={() => setDialog("cancel")}><Ban className="h-4 w-4" /> Cancel PO</Button>}
-        {status === "DRAFT" && can("po.edit_draft") && <Button variant="ghost" size="sm" onClick={() => setDialog("delete")}><Trash2 className="h-4 w-4 text-danger" /> Soft-Delete Draft</Button>}
+        {status === "APPROVED" && can("po.cancel") && <Button variant="destructive" size="sm" onClick={() => openDialog("cancel")}><Ban className="h-4 w-4" /> Cancel PO</Button>}
+        {status === "DRAFT" && can("po.edit_draft") && <Button variant="ghost" size="sm" onClick={() => openDialog("delete")}><Trash2 className="h-4 w-4 text-danger" /> Soft-Delete Draft</Button>}
       </div>
 
       {can("document.upload") && (
@@ -95,24 +119,35 @@ export function PoActions({ poId, status, permissions }: {
       )}
 
       <Dialog open={dialog !== ""} onOpenChange={(v) => !v && setDialog("")}>
-        <DialogContent title={dialog === "cancel" ? "Cancel Purchase Order" : "Soft-Delete Draft"}>
+        <DialogContent title={dialogTitle}>
           <DialogDescription className="text-xs leading-5 text-muted">
             {dialog === "cancel"
               ? "Status-based cancellation only. Number, snapshots, revisions, PDFs and audit logs are permanently preserved."
-              : "This draft is soft-deleted with an audit entry and remains recoverable. Issued POs can never be deleted."}
+              : dialog === "request-changes"
+                ? "The PO will be returned to its original creator for correction. The reason will be shown prominently on the PO details page and in the review history."
+                : dialog === "reject"
+                  ? "The PO will be marked Rejected and preserved with all records. Rejected POs cannot be issued without an authorized reopening workflow."
+                  : "This draft is soft-deleted with an audit entry and remains recoverable. Issued POs can never be deleted."}
           </DialogDescription>
           {error&&<Alert tone="red">{error}</Alert>}
-          {dialog === "cancel" && (
+          {needsReason && (
             <div className="mt-4">
-              <Label htmlFor="cancel-reason">Cancellation reason *</Label>
-              <Input id="cancel-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Required" />
+              <Label htmlFor="review-reason">{dialog === "cancel" ? "Cancellation reason *" : dialog === "request-changes" ? "Correction reason *" : "Rejection reason *"}</Label>
+              <Input id="review-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={
+                dialog === "request-changes"
+                  ? "e.g. Incorrect SKU selected. Please correct the SKU and resubmit."
+                  : "Required"
+              } maxLength={500} />
             </div>
           )}
           <div className="mt-5 flex justify-end gap-2">
             <Button variant="outline" size="sm" onClick={() => setDialog("")}>Back</Button>
-            <Button variant={dialog === "delete" ? "destructive" : "default"} size="sm"
-              disabled={(reason.trim() === "" && dialog === "cancel") || Boolean(busy)} onClick={confirmDialog}>
-              {dialog === "cancel" ? "Confirm Cancellation" : "Confirm Soft-Delete"}
+            <Button variant={dialog === "delete" || dialog === "reject" ? "destructive" : "default"} size="sm"
+              disabled={(needsReason && reason.trim().length < 3) || Boolean(busy)}
+              onClick={confirmDialog}>
+              {dialog === "cancel" ? "Confirm Cancellation"
+                : dialog === "request-changes" ? "Confirm Request Changes"
+                  : dialog === "reject" ? "Confirm Rejection" : "Confirm Soft-Delete"}
             </Button>
           </div>
         </DialogContent>

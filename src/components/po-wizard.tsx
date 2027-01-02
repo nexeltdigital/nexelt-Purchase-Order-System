@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Alert, Badge, Card, CardContent, CardHeader, CardTitle, Input, Label, Select, Textarea } from "@/components/ui/primitives";
 import { SearchableSelect, type SelectOption } from "@/components/searchable-select";
 import type { TotalsResult } from "@/lib/finance";
+import { addAnnualSubscriptionEndDate, isSubscriptionEndBeforeStart } from "@/lib/subscription-dates";
 
 interface CustomerChoice extends SelectOption {
   gstin?: string | null; stateCode?: string | null; tenantAccountId?: string | null; domain?: string | null;
@@ -59,8 +60,9 @@ interface InitialDraft {
  placeOfSupplyStateCode:string;notes:string;items:LineItem[];
 }
 const subscribe = () => () => {};
-export function PoWizard({ customers, vendors, products, orderActions, enabled:permitted,initial }: {
+export function PoWizard({ customers, vendors, products, orderActions, enabled:permitted,initial, editMode }: {
  initial?:InitialDraft;
+ editMode?: "pending" | "changes";
   customers: CustomerChoice[]; vendors: VendorChoice[]; products: ProductChoice[];
   orderActions: SelectOption[]; enabled: boolean;
 }) {
@@ -80,7 +82,8 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled:p
   const [deliveryDue, setDeliveryDue] = useState(initial?.deliveryDue ?? plusDays(2));
   const [paymentTerms, setPaymentTerms] = useState(initial?.paymentTerms ?? "Net 30");
   const currency=initial?.currency??"INR";
-  const draftId=useRef(initial?.id);
+  const editId = editMode ? initial?.id : undefined;
+  const draftId=useRef(editId ?? initial?.id);
   const [calcError,setCalcError]=useState("");
   const [invalid,setInvalid]=useState<Record<string,string>>({});
   const [servicePlatform, setServicePlatform] = useState(initial?.servicePlatform ?? "");
@@ -173,7 +176,11 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled:p
     if(!customer)errors.customer="Select an active customer.";
     if(poType==="VENDOR"&&!vendor)errors.vendor="Select an active vendor.";
     if(availability==="ORIGINAL"&&!originalPoNumber.trim())errors.reference="Enter the original PO number.";
-    items.forEach((item,i)=>{if(item.description.trim().length<2)errors[i]="Enter a description of at least two characters."});
+    items.forEach((item,i)=>{
+      if(item.description.trim().length<2)errors[i]="Enter a description of at least two characters.";
+      if(isSubscriptionEndBeforeStart(item.subscriptionStartDate,item.subscriptionEndDate))
+        errors[`end-${i}`]="Subscription end date cannot be earlier than the start date.";
+    });
     setInvalid(errors);
     if(Object.keys(errors).length){setError("Complete the required fields.");window.scrollTo({top:0});return}
     savingRef.current = true;
@@ -196,6 +203,18 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled:p
         if(!upload.ok){setError("Draft saved. Attachment failed. "+((await upload.json()).error??"Select a valid file and retry."));return}
         setCustomerPoAttachment(null);
       }
+      if (editMode === "pending") {
+        router.replace(`/purchase-orders/${data.id}?saved=edited`);
+        return;
+      }
+      if (editMode === "changes") {
+        if (submit) {
+          const sub = await fetch(`/api/po/${data.id}/resubmit`, { method: "POST" });
+          if (!sub.ok) { setError("Corrections saved. Resubmission failed. "+((await sub.json()).error??"Try again.")); return; }
+        }
+        router.replace(`/purchase-orders/${data.id}?saved=${submit?"resubmitted":"corrected"}`);
+        return;
+      }
       if (submit) {
         const sub = await fetch(`/api/po/${data.id}/submit`, { method: "POST" });
         if (!sub.ok) { setError("Draft saved. Submission failed. "+((await sub.json()).error??"Try again.")); return; }
@@ -213,15 +232,21 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled:p
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">{initial?"Edit Draft":"Create Purchase Order"}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">
+            {editMode === "pending" ? "Edit Purchase Order (Pending Approval)" : editMode === "changes" ? "Correct & Resubmit Purchase Order" : initial ? "Edit Draft" : "Create Purchase Order"}
+          </h1>
           <p className="mt-1 max-w-2xl text-sm text-muted">
-            Official PO numbers are allocated server-side only upon Master Admin approval. Drafts carry no official number.
+            {editMode === "pending"
+              ? "Saving keeps this PO in Pending Approval. Explicit Master Admin approval is required before an official number is allocated."
+              : editMode === "changes"
+                ? "Correct the PO returned for changes, then resubmit it for explicit Master Admin approval."
+                : "Official PO numbers are allocated server-side only upon Master Admin approval. Drafts carry no official number."}
           </p>
         </div>
-        <Badge tone="amber">DRAFT · UNASSIGNED NUMBER</Badge>
+        <Badge tone="amber">{editMode === "pending" ? "PENDING APPROVAL" : editMode === "changes" ? "CHANGES REQUESTED" : "DRAFT"} · UNASSIGNED NUMBER</Badge>
       </div>
 
-      {!permitted && <Alert tone="amber"><AlertCircle className="h-4 w-4 shrink-0" />Your role does not permit creating purchase orders.</Alert>}
+      {!permitted && <Alert tone="amber"><AlertCircle className="h-4 w-4 shrink-0" />You are not authorized to edit this purchase order.</Alert>}
       {error && <Alert tone="red"><AlertCircle className="h-4 w-4 shrink-0" />{error}</Alert>}
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,7fr)_minmax(300px,3fr)]">
@@ -327,8 +352,24 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled:p
                     <div><Label>Unit</Label><Input value={line.unit} onChange={(e) => updateLine(idx, { unit: e.target.value })} disabled={!enabled} /></div>
                     <div><Label>Unit Rate (INR) *</Label><Input value={line.unitRate} onChange={(e) => updateLine(idx, { unitRate: e.target.value })} inputMode="decimal" disabled={!enabled} /></div>
                     <div><Label>Tax % *</Label><Input value={line.taxRate} onChange={(e) => updateLine(idx, { taxRate: e.target.value })} inputMode="decimal" disabled={!enabled} /></div>
-                    <div><Label htmlFor={`sub-start-${idx}`}>Subscription Start</Label><Input id={`sub-start-${idx}`} type="date" value={line.subscriptionStartDate} onChange={(e) => updateLine(idx, { subscriptionStartDate: e.target.value })} disabled={!enabled} className="min-w-0" /></div>
-                    <div><Label htmlFor={`sub-end-${idx}`}>Subscription End</Label><Input id={`sub-end-${idx}`} type="date" value={line.subscriptionEndDate} onChange={(e) => updateLine(idx, { subscriptionEndDate: e.target.value })} disabled={!enabled} className="min-w-0" /></div>
+                    <div>
+                      <Label htmlFor={`sub-start-${idx}`}>Subscription Start</Label>
+                      <Input id={`sub-start-${idx}`} type="date" value={line.subscriptionStartDate}
+                        onChange={(e) => {
+                          const startDate = e.target.value;
+                          updateLine(idx, {
+                            subscriptionStartDate: startDate,
+                            subscriptionEndDate: startDate ? addAnnualSubscriptionEndDate(startDate) ?? "" : "",
+                          });
+                        }} disabled={!enabled} className="min-w-0" />
+                    </div>
+                    <div>
+                      <Label htmlFor={`sub-end-${idx}`}>Subscription End</Label>
+                      <Input id={`sub-end-${idx}`} type="date" value={line.subscriptionEndDate}
+                        onChange={(e) => updateLine(idx, { subscriptionEndDate: e.target.value })}
+                        disabled={!enabled} className="min-w-0" />
+                      <p className="text-xs text-danger">{invalid[`end-${idx}`]}</p>
+                    </div>
                     <div><Label>Term</Label><Input value={line.subscriptionTerm} onChange={(e) => updateLine(idx, { subscriptionTerm: e.target.value })} placeholder="Annual" disabled={!enabled} /></div>
                     <div className="flex items-end pb-2"><label className="flex items-center gap-2 text-xs text-ink-secondary">
                       <input type="checkbox" checked={line.autoRenew} onChange={(e) => updateLine(idx, { autoRenew: e.target.checked })} disabled={!enabled} className="h-4 w-4 rounded border-line-strong text-brand" />Auto-renew
@@ -363,12 +404,29 @@ export function PoWizard({ customers, vendors, products, orderActions, enabled:p
               {calcError&&<Alert tone="red">{calcError}</Alert>}
               {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
               <div className="space-y-2 border-t border-line pt-4">
-                <Button className="w-full" onClick={() => save(true)} disabled={busy || !enabled}>
-                  <Send className="h-4 w-4" /> {busy ? "Working..." : "Save & Submit for Approval"}
-                </Button>
-                <Button variant="outline" className="w-full" onClick={() => save(false)} disabled={busy || !enabled}>
-                  <Save className="h-4 w-4" /> Save Draft
-                </Button>
+                {editMode === "pending" ? (
+                  <Button className="w-full" onClick={() => save(false)} disabled={busy || !enabled}>
+                    <Save className="h-4 w-4" /> {busy ? "Working..." : "Save Changes (Keep Pending Approval)"}
+                  </Button>
+                ) : editMode === "changes" ? (
+                  <>
+                    <Button className="w-full" onClick={() => save(true)} disabled={busy || !enabled}>
+                      <Send className="h-4 w-4" /> {busy ? "Working..." : "Save & Resubmit for Approval"}
+                    </Button>
+                    <Button variant="outline" className="w-full" onClick={() => save(false)} disabled={busy || !enabled}>
+                      <Save className="h-4 w-4" /> Save Changes
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button className="w-full" onClick={() => save(true)} disabled={busy || !enabled}>
+                      <Send className="h-4 w-4" /> {busy ? "Working..." : "Save & Submit for Approval"}
+                    </Button>
+                    <Button variant="outline" className="w-full" onClick={() => save(false)} disabled={busy || !enabled}>
+                      <Save className="h-4 w-4" /> Save Draft
+                    </Button>
+                  </>
+                )}
                 <Button variant="ghost" disabled={busy} onClick={()=>router.push(initial?"/purchase-orders/"+initial.id:"/purchase-orders")}>Cancel</Button>
               </div>
 

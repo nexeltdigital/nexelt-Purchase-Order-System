@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Label } from "@/components/ui/primitives";
+import { addAnnualSubscriptionEndDate, isSubscriptionEndBeforeStart } from "@/lib/subscription-dates";
 
 interface EditableLine {
   description: string; sku: string; quantity: string; unit: string; unitRate: string;
@@ -50,6 +51,11 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
 
   async function submit() {
     if (!base || !reason.trim() || busyRef.current) return;
+    const badDates = lines.findIndex((l) => isSubscriptionEndBeforeStart(l.subscriptionStartDate, l.subscriptionEndDate));
+    if (badDates >= 0) {
+      setError(`Line ${badDates + 1}: Subscription end date cannot be earlier than the start date.`);
+      return;
+    }
     busyRef.current = true;
     setBusy(true); setError("");
     const input = {
@@ -107,6 +113,23 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
                 <div><Label>Unit Rate</Label><Input value={l.unitRate} onChange={(e) => setLines((p) => p.map((x, j) => j === i ? { ...x, unitRate: e.target.value } : x))} /></div>
                 <div><Label>Tax %</Label><Input value={l.taxRate} onChange={(e) => setLines((p) => p.map((x, j) => j === i ? { ...x, taxRate: e.target.value } : x))} /></div>
                 <div><Label>Term</Label><Input value={l.subscriptionTerm} onChange={(e) => setLines((p) => p.map((x, j) => j === i ? { ...x, subscriptionTerm: e.target.value } : x))} /></div>
+                <div>
+                  <Label htmlFor={`rev-sub-start-${i}`}>Subscription Start</Label>
+                  <Input id={`rev-sub-start-${i}`} type="date" value={l.subscriptionStartDate}
+                    onChange={(e) => {
+                      const startDate = e.target.value;
+                      setLines((p) => p.map((x, j) => j === i ? {
+                        ...x,
+                        subscriptionStartDate: startDate,
+                        subscriptionEndDate: startDate ? addAnnualSubscriptionEndDate(startDate) ?? "" : "",
+                      } : x));
+                    }} />
+                </div>
+                <div>
+                  <Label htmlFor={`rev-sub-end-${i}`}>Subscription End</Label>
+                  <Input id={`rev-sub-end-${i}`} type="date" value={l.subscriptionEndDate}
+                    onChange={(e) => setLines((p) => p.map((x, j) => j === i ? { ...x, subscriptionEndDate: e.target.value } : x))} />
+                </div>
               </div>
             </div>
           ))}
