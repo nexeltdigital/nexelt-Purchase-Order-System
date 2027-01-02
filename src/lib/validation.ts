@@ -71,9 +71,7 @@ export const companySchema = z.strictObject({
   defaultCurrency: z.string().trim().length(3).default("INR"),
   defaultPaymentTerms: z.string().trim().min(2).max(60).default("Net 30"),
   timezone: z.literal("Asia/Kolkata").default("Asia/Kolkata"),
-  pdfFooterText: z.string().trim().max(500).default(
-    "This document is system generated and approved on system. Physical Signature is not required.",
-  ),
+  pdfFooterText: z.string().trim().max(500).optional(),
 });
 
 export const draftItemSchema = z.strictObject({

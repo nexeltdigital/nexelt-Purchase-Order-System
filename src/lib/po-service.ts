@@ -25,6 +25,7 @@ export class PoWorkflowError extends Error {
 
 function companyToSnapshot(company: {
   name: string; addressLines: Prisma.JsonValue; city: string; state: string;
+  pdfFooterText: string;
   pinCode: string; country: string; phone: string; gstin: string; logoStorageKey?: string | null;
 }): CompanySnapshot {
   const lines = Array.isArray(company.addressLines)
@@ -34,6 +35,7 @@ function companyToSnapshot(company: {
     name: company.name, addressLines: lines, city: company.city, state: company.state,
     pinCode: company.pinCode, country: company.country, phone: company.phone,
     gstin: company.gstin, logoStorageKey: company.logoStorageKey ?? null,
+    pdfFooterText: company.pdfFooterText,
   };
 }
 

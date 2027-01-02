@@ -37,7 +37,7 @@ export async function PUT(request: Request) {
       const existing = await prisma.company.findFirst({ orderBy: { updatedAt: "desc" } });
       const company = existing
         ? await prisma.company.update({ where: { id: existing.id }, data: input })
-        : await prisma.company.create({ data: input });
+        : await prisma.company.create({ data: { ...input, pdfFooterText: input.pdfFooterText ?? "" } });
       await logAudit({ actorId: ctx.id, action: "COMPANY_SETTINGS_UPDATED", entityType: "Company", entityId: company.id, previousValues: existing, newValues: input, ...meta });
       return NextResponse.json(company);
     }

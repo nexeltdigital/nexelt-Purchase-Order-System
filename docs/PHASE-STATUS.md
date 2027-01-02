@@ -59,3 +59,9 @@
 ## Phase 03 follow-up · 2027-01-01 · Locally verified, production validation pending
 
 See [functional audit](FUNCTIONAL-AUDIT.md) for changes, evidence and outstanding checks. Three migrations passed on isolated MySQL 9.1. TypeScript, ESLint (warnings), 25 unit tests, a MySQL integration test, Chrome workflows and the production build passed locally. The archive migration is pending on production. No production verification, deployment, off-site restore sign-off or push was performed.
+
+## Phase 03 · 2027-01-02 · Company declaration in issued PDFs
+
+New approvals and revisions retain the saved company declaration in the existing company snapshot. Both PDF types print it once at the bottom of the last page. Drafts retain the watermark and omit the approval text. No schema change or backfill is needed.
+
+Isolated checks covered changes through Company Details, both PDF previews and downloads, a three-page order, 300 DPI rendering and archive checksums. TypeScript, the production build and all 27 unit tests passed. Lint reported warnings only. The pre-existing master integration test still submits an unsupported stateCode. The shared test dashboard also encountered a REJECTED status from a different branch, outside this footer change.

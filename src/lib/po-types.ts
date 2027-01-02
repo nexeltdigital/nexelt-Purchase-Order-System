@@ -9,6 +9,8 @@ export interface CompanySnapshot {
   country: string;
   phone: string;
   gstin: string;
+  /** Absent on older immutable revisions. Never substitute the current company text. */
+  pdfFooterText?: string;
   logoStorageKey?: string | null;
 }
 

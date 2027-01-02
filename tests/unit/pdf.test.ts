@@ -46,6 +46,7 @@ function baseSnapshot(overrides: Partial<PoPdfSnapshot> = {}): PoPdfSnapshot {
     addressLines: ["B-509, Titanium Heights,", "Opp. Vodafone House, Corporate Road,", "Prahladnagar, Ahmedabad - 380015,", "Gujarat, India."],
     city: "Ahmedabad", state: "Gujarat", pinCode: "380015", country: "India",
     phone: "+91 812 867 1233", gstin: "24AAFCN8884R1ZF",
+    pdfFooterText: "Approved electronically by the purchasing team.\nNo handwritten signature is needed.",
   };
   const customer = {
     name: "Acme Pvt Ltd", addressLines: ["[Customer Address Line 1]", "[City, State, PIN]"],
@@ -110,7 +111,7 @@ describe("Reference PDF fidelity", () => {
       "Term: Annual | Auto-renew: Off", "Subtotal:", "47,500.00",
       "IGST/GST 18%:", "8,550.00", "GRAND TOTAL:", "56,050.00", "Amount in Words:",
       "Fifty-Six Thousand Fifty Rupees Only",
-      "This document is system generated and approved on system. Physical Signature is not required.",
+      "Approved electronically by the purchasing team. No handwritten signature is needed.",
     ]) {
       expect(norm(text), `missing ${expected}`).toContain(norm(expected));
     }
@@ -135,14 +136,42 @@ describe("Reference PDF fidelity", () => {
     expect(text).toContain(norm("INTERNAL PLACEHOLDER REFERENCE — NOT A CUSTOMER-ISSUED PURCHASE ORDER"));
     expect(text).not.toContain(norm("END CUSTOMER & ORDER REFERENCE")); // Type B has no separate end-customer block
     expect(text).toContain(norm("56,050.00"));
-    expect(text).toContain(norm("Physical Signature is not required"));
+    expect(text).toContain(norm("Approved electronically by the purchasing team. No handwritten signature is needed."));
   });
 
   it("omits approval footer and adds watermark on draft preview", async () => {
     const snapshot = baseSnapshot({ approval: { ...baseSnapshot().approval, approved: false } });
     const text = norm(pdfText(await renderPoPdf(snapshot, { isDraftPreview: true })));
     expect(text).toContain(norm("DRAFT - NOT APPROVED"));
+    expect(text).not.toContain(norm("Approved electronically"));
+  });
+
+  it("uses only the saved declaration, once after the last line and totals", async () => {
+    const snapshot = baseSnapshot();
+    snapshot.company.pdfFooterText = "Signed digitally by finance.\nReference approval ABC.";
+    snapshot.items = Array.from({ length: 45 }, (_, i) => ({
+      ...snapshot.items[0]!, lineNo: i + 1, description: "Subscription " + (i + 1),
+    }));
+    snapshot.notes = "Delivery instructions. ".repeat(80);
+    const pdf = await renderPoPdf(snapshot);
+    expect(pdf.toString("latin1").match(/\/Type \/Page\b/g)!.length).toBeGreaterThan(1);
+    const text = norm(pdfText(pdf));
+    expect(text.split(norm(snapshot.company.pdfFooterText))).toHaveLength(2);
+    expect(text.indexOf(norm("Signed digitally"))).toBeGreaterThan(text.lastIndexOf(norm("Delivery instructions.")));
     expect(text).not.toContain(norm("Physical Signature is not required"));
+  });
+
+  it("omits the declaration for legacy snapshots, blank settings and explicitly requested previews", async () => {
+    const snapshot = baseSnapshot();
+    const preview = norm(pdfText(await renderPoPdf(snapshot, { isDraftPreview: true })));
+    expect(preview).toContain(norm("DRAFT - NOT APPROVED"));
+    expect(preview).not.toContain(norm("Approved electronically"));
+    for (const value of [undefined, "  "]) {
+      snapshot.company.pdfFooterText = value;
+      const text = norm(pdfText(await renderPoPdf(snapshot)));
+      expect(text).not.toContain(norm("Physical Signature is not required"));
+      expect(text).not.toContain(norm("Approved electronically"));
+    }
   });
 
   it("labels CGST/SGST and zero-rated GST correctly", () => {

@@ -240,12 +240,28 @@ function drawItems(doc: PDFKit.PDFDocument, snapshot: PoPdfSnapshot, startY: num
   return y + 8;
 }
 
-function drawTotalsAndFooter(doc: PDFKit.PDFDocument, snapshot: PoPdfSnapshot, y: number): void {
+function drawTotalsAndFooter(doc: PDFKit.PDFDocument, snapshot: PoPdfSnapshot, y: number, draft: boolean): void {
   const labelX = MARGIN + 300;
   const valueX = MARGIN + 380;
   const valueW = CONTENT_WIDTH - 380;
 
-  if (y + 120 > PAGE_HEIGHT - 60) {
+  const bottom = doc.page.height - MARGIN;
+  const footerStyle = { width: CONTENT_WIDTH, align: "center" as const, lineGap: 1 };
+  let footer = draft ? "" : snapshot.company.pdfFooterText?.trim().replace(/\r\n?/g, "\n") ?? "";
+  doc.font("Helvetica").fontSize(9.5);
+  // If excessive manual line breaks exceed a whole page, reflow the text.
+  if (footer && doc.heightOfString(footer, footerStyle) > bottom - MARGIN - 12) {
+    footer = footer.replace(/\s*\n\s*/g, " ");
+  }
+  const footerY = bottom - 10 - (footer ? doc.heightOfString(footer, footerStyle) : 0);
+  const wordsHeight = doc.heightOfString(snapshot.financial.amountInWords, { width: CONTENT_WIDTH - 100 });
+  const notesHeight = snapshot.notes
+    ? 12 + doc.fontSize(8.5).heightOfString(snapshot.notes, { width: CONTENT_WIDTH })
+    : 0;
+  const totalsHeight = 62 + Math.max(26, wordsHeight + 8);
+  // Keep the totals with the declaration when they fit together on a fresh page.
+  const required = totalsHeight + notesHeight + 16;
+  if (y + totalsHeight > bottom || (y + required > footerY && MARGIN + required <= footerY)) {
     doc.addPage();
     y = MARGIN;
   }
@@ -270,21 +286,20 @@ function drawTotalsAndFooter(doc: PDFKit.PDFDocument, snapshot: PoPdfSnapshot, y
   doc.font("Helvetica").fontSize(9.5).fillColor(DARK).text(
     snapshot.financial.amountInWords, MARGIN + 100, y, { width: CONTENT_WIDTH - 100 },
   );
-  y += 26;
+  y += Math.max(26, wordsHeight + 8);
 
   if (snapshot.notes) {
     doc.font("Helvetica-Bold").fontSize(8.5).fillColor(MUTED).text("Notes:", MARGIN, y);
     doc.font("Helvetica").fontSize(8.5).text(snapshot.notes, MARGIN, y + 12, { width: CONTENT_WIDTH });
-    y += 30;
+    // PDFKit flows long notes across pages. Its cursor is on the last page.
+    y = doc.y;
   }
 
-  if (snapshot.approval.approved) {
-    const footer = "This document is system generated and approved on system. Physical Signature is not required.";
-    doc.font("Helvetica").fontSize(8.5).fillColor(MUTED).text(footer, MARGIN, y, {
-      width: CONTENT_WIDTH, align: "center",
-    });
+  if (footer) {
+    if (y + 16 > footerY) doc.addPage();
+    doc.font("Helvetica").fontSize(9.5).fillColor(MUTED).text(footer, MARGIN, footerY, footerStyle);
   }
-  drawRule(doc, y + 24, LINE);
+  drawRule(doc, bottom, LINE);
 }
 
 function drawDraftWatermark(doc: PDFKit.PDFDocument, label: string): void {
@@ -341,9 +356,10 @@ export async function renderPoPdf(snapshot: PoPdfSnapshot, options?: {
         y = drawOrderReference(doc, snapshot, y);
       }
       y = drawItems(doc, snapshot, y);
-      drawTotalsAndFooter(doc, snapshot, y);
+      const draft = !!options?.isDraftPreview || !snapshot.approval.approved;
+      drawTotalsAndFooter(doc, snapshot, y, draft);
 
-      if (options?.isDraftPreview) {
+      if (draft) {
         drawDraftWatermark(doc, "DRAFT - NOT APPROVED");
       }
       doc.end();
