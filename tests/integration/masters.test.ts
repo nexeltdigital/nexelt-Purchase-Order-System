@@ -40,7 +40,14 @@ describe("isolated MySQL master persistence", () => {
       ...author,
       ...productSchema.parse({ sku: tag, name: party.name, servicePlatform: "Test", defaultPurchaseRate: "101.25" }),
     };
-    const product = await prisma.product.create({ data });
+    const product = await prisma.product.create({
+      data: { ...data, billingFrequency: "Yearly", defaultCommitmentPeriod: "12 months" },
+    });
+    const edited = await prisma.product.update({
+      where: { id: product.id },
+      data: productSchema.parse({ sku: tag, name: party.name + " edited", servicePlatform: "Test", defaultPurchaseRate: "101.25" }),
+    });
+    expect(edited).toMatchObject({ billingFrequency: "Yearly", defaultCommitmentPeriod: "12 months" });
     expect(product.defaultPurchaseRate.toString()).toBe("101.25");
     expect([product, customer, vendor].every((r) => r.isActive)).toBe(true);
     await expect(prisma.product.create({ data })).rejects.toMatchObject({ code: "P2002" });

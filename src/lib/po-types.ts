@@ -1,4 +1,4 @@
-import type { TaxTreatment } from "@/lib/finance";
+import type { DiscountType, TaxTreatment } from "@/lib/finance";
 
 export interface CompanySnapshot {
   name: string;
@@ -53,6 +53,7 @@ export interface PoLineSnapshot {
   unitRate: string;
   taxRate: string;
   amount: string;
+  taxableAmount?: string;
   taxTreatment: TaxTreatment;
   cgstAmount: string;
   sgstAmount: string;
@@ -66,6 +67,11 @@ export interface PoLineSnapshot {
 }
 
 export interface FinancialSnapshot {
+  // Older issued snapshots predate discounts.
+  originalSubtotal?: string;
+  discountType?: DiscountType;
+  discountValue?: string;
+  discountAmount?: string;
   subtotal: string;
   gstAmount: string;
   grandTotal: string;

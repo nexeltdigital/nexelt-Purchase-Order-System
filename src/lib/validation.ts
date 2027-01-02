@@ -54,8 +54,6 @@ export const productSchema = z.strictObject({
   defaultPurchaseRate: moneyStr.default("0.00"),
   defaultGstRate: taxRateStr.default("18.00"),
   subscriptionType: z.string().trim().max(80).optional().nullable(),
-  billingFrequency: z.string().trim().max(40).optional().nullable(),
-  defaultCommitmentPeriod: z.string().trim().max(40).optional().nullable(),
   isActive: z.boolean().default(true),
 });
 
@@ -72,7 +70,9 @@ export const companySchema = z.strictObject({
   defaultCurrency: z.string().trim().length(3).default("INR"),
   defaultPaymentTerms: z.string().trim().min(2).max(60).default("Net 30"),
   timezone: z.literal("Asia/Kolkata").default("Asia/Kolkata"),
-  pdfFooterText: z.string().trim().max(500).optional(),
+  pdfFooterText: z.string().trim().max(500).default(
+    "This document is system generated and approved on system. Physical Signature is not required.",
+  ),
 });
 
 export const draftItemFields = z.strictObject({
@@ -86,11 +86,14 @@ export const draftItemFields = z.strictObject({
   subscriptionStartDate: dateStr.optional().nullable(),
   subscriptionEndDate: dateStr.optional().nullable(),
   subscriptionTerm: z.string().trim().max(120).optional().nullable(),
+  existingLineId: z.uuid().nullish(),
   autoRenew: z.boolean().default(false),
 });
 
 export const draftItemSchema = draftItemFields.superRefine((item, ctx) => {
-  if (item.subscriptionStartDate && !isValidIsoDate(item.subscriptionStartDate)) {
+  if (
+    item.subscriptionStartDate && !isValidIsoDate(item.subscriptionStartDate)
+  ) {
     ctx.addIssue({ code: "custom", path: ["subscriptionStartDate"], message: "Enter a valid subscription start date" });
   }
   if (item.subscriptionEndDate && !isValidIsoDate(item.subscriptionEndDate)) {
@@ -101,14 +104,23 @@ export const draftItemSchema = draftItemFields.superRefine((item, ctx) => {
   }
 });
 
+export const referenceSourceSchema = z.enum(["AUTO", "EMAIL", "REN", "SO"]);
+
+export const discountFields = {
+  discountType: z.enum(["NONE", "PERCENTAGE", "FIXED"]).default("NONE"),
+  discountValue: z.string().trim().regex(/^\d{1,12}(\.\d{1,4})?$/, "Enter a non-negative discount").default("0"),
+};
+
 export const poInputSchema = z.strictObject({
+  ...discountFields,
   poType: z.enum(["VENDOR", "INTERNAL_PLACEHOLDER"]),
   customerId: z.string().uuid(),
   vendorId: z.string().uuid().optional().nullable(),
-  customerPoAvailability: z.enum(["ORIGINAL", "PLACEHOLDER"]),
+  // Accepted for existing API clients. New forms omit all reference and tax fields.
+  customerPoAvailability: optionalText(z.enum(["ORIGINAL", "PLACEHOLDER"])),
   originalPoNumber: z.string().trim().max(80).optional().nullable(),
-  originalPoDate: dateStr.optional().nullable(),
-  placeholderSource: z.enum(["EMAIL", "REN", "SO"]).optional().nullable(),
+  originalPoDate: optionalText(dateStr),
+  placeholderSource: optionalText(referenceSourceSchema),
   sourceReference: z.string().trim().max(255).optional().nullable(),
   poDate: dateStr,
   deliveryDue: dateStr,
@@ -118,19 +130,16 @@ export const poInputSchema = z.strictObject({
   tenantAccountId: z.string().trim().max(191).optional().nullable(),
   orderAction: z.string().trim().max(80).optional().nullable(),
   domain: z.string().trim().max(191).optional().nullable(),
-  taxTreatment: z.enum(["IGST", "CGST_SGST", "GST", "ZERO_RATED"]).optional().nullable(),
-  placeOfSupplyStateCode: z.string().trim().regex(/^\d{2}$/, "Enter a two-digit state code").optional().nullable(),
+  taxTreatment: optionalText(z.enum(["IGST", "CGST_SGST", "GST", "ZERO_RATED"])),
+  placeOfSupplyStateCode: optionalText(z.string().trim().max(2)),
   notes: z.string().max(4000).optional().nullable(),
   items: z.array(draftItemSchema).min(1).max(100),
 }).superRefine((v, ctx) => {
+  if (v.poType !== "VENDOR" && v.discountType !== "NONE") {
+    ctx.addIssue({ code: "custom", path: ["discountType"], message: "Only vendor orders support discounts." });
+  }
   if (v.poType === "VENDOR" && !v.vendorId) {
     ctx.addIssue({ code: "custom", path: ["vendorId"], message: "Vendor is required for a vendor PO" });
-  }
-  if (v.customerPoAvailability === "PLACEHOLDER" && !v.placeholderSource) {
-    ctx.addIssue({ code: "custom", path: ["placeholderSource"], message: "Source code (EMAIL/REN/SO) is required" });
-  }
-  if (v.customerPoAvailability === "ORIGINAL" && !v.originalPoNumber) {
-    ctx.addIssue({ code: "custom", path: ["originalPoNumber"], message: "Original customer PO number is required" });
   }
 });
 

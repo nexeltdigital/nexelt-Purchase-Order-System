@@ -22,7 +22,7 @@ export default async function NewPurchaseOrderPage({ searchParams }: {
         where: edit
           ? { id: edit, status: { in: ["PENDING_APPROVAL", "CHANGES_REQUESTED"] }, softDeletedAt: null, basePoNumber: null }
           : { id: draft, status: "DRAFT", softDeletedAt: null },
-        include: { customerPoRef: true, draftItems: { orderBy: { lineNo: "asc" } } },
+        include: { draftItems: { orderBy: { lineNo: "asc" } } },
       })
     : null;
   if (requested && !po) notFound();
@@ -48,13 +48,10 @@ export default async function NewPurchaseOrderPage({ searchParams }: {
     ? {
         id: po.id,
         poType: po.poType,
+        discountType: po.discountType,
+        discountValue: po.discountValue.toString(),
         customerId: po.customerId,
         vendorId: po.vendorId ?? "",
-        availability: po.customerPoRef?.kind ?? ("PLACEHOLDER" as const),
-        originalPoNumber: po.customerPoRef?.originalPoNumber ?? "",
-        originalPoDate: toDateInput(po.customerPoRef?.originalPoDate),
-        placeholderSource: po.customerPoRef?.sourceCode ?? "EMAIL",
-        sourceReference: po.sourceReference ?? "",
         poDate: toDateInput(po.poDate),
         deliveryDue: toDateInput(po.deliveryDue),
         paymentTerms: po.paymentTerms ?? "Net 30",
@@ -63,8 +60,6 @@ export default async function NewPurchaseOrderPage({ searchParams }: {
         tenantAccountId: po.tenantAccountId ?? "",
         orderAction: po.orderAction ?? "",
         domain: po.domain ?? "",
-        taxTreatment: po.taxTreatment ?? "",
-        placeOfSupplyStateCode: po.placeOfSupplyStateCode ?? "",
         notes: po.notes ?? "",
         items: po.draftItems.map((i) => ({
           lineNo: i.lineNo,
@@ -77,7 +72,7 @@ export default async function NewPurchaseOrderPage({ searchParams }: {
           subscriptionStartDate: toDateInput(i.subscriptionStartDate),
           subscriptionEndDate: toDateInput(i.subscriptionEndDate),
           subscriptionTerm: i.subscriptionTerm ?? "",
-          autoRenew: i.autoRenew,
+          existingLineId: i.id,
         })),
       }
     : undefined;
@@ -99,18 +94,16 @@ export default async function NewPurchaseOrderPage({ searchParams }: {
       customers={customers.map((c) => ({
         value: c.id,
         label: c.name,
-        sublabel: [c.gstin, c.stateCode ? `State ${c.stateCode}` : null].filter(Boolean).join(" · "),
+        sublabel: c.gstin ?? "",
         gstin: c.gstin,
-        stateCode: c.stateCode,
         tenantAccountId: c.tenantAccountId,
         domain: c.domain,
       }))}
       vendors={vendors.map((v) => ({
         value: v.id,
         label: v.name,
-        sublabel: [v.gstin, v.stateCode ? `State ${v.stateCode}` : null].filter(Boolean).join(" · "),
+        sublabel: v.gstin ?? "",
         gstin: v.gstin,
-        stateCode: v.stateCode,
       }))}
       products={products.map((p) => ({
         value: p.sku,

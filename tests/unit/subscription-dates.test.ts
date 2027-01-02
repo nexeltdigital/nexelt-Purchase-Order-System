@@ -81,8 +81,6 @@ describe("server-side subscription date validation", () => {
     poType: "VENDOR" as const,
     customerId: "11111111-1111-4111-8111-111111111111",
     vendorId: "22222222-2222-4222-8222-222222222222",
-    customerPoAvailability: "PLACEHOLDER" as const,
-    placeholderSource: "EMAIL" as const,
     poDate: "2027-01-02",
     deliveryDue: "2027-01-05",
     paymentTerms: "Net 30",

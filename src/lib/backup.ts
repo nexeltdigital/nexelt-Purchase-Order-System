@@ -4,6 +4,7 @@ import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } fr
 import nodemailer from "nodemailer";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
+import { documentStorageProvider, getPrivateObject } from "@/lib/storage";
 
 export interface BackupManifest {
   version: string;
@@ -128,20 +129,19 @@ async function copyPrivateDocumentsToBackup(prefix: string, client: S3Client): P
     ...attachments.map((a) => a.storageKey),
     ...companies.map((c) => c.logoStorageKey).filter((k): k is string => Boolean(k)),
   ];
-  const privateClient = privateS3();
+  const privateClient = documentStorageProvider() === "private-home" ? null : privateS3();
   const privateBucket = process.env.DOCUMENT_STORAGE_BUCKET!;
   const backupBucket = process.env.BACKUP_STORAGE_BUCKET!;
   const result: BackupManifest["documents"] = [];
 
   for (const key of [...new Set(keys)]) {
-    const obj = await privateClient.send(new GetObjectCommand({ Bucket: privateBucket, Key: key }));
-    if (!obj.Body) continue;
-    const body = Buffer.from(await obj.Body.transformToByteArray());
+    const obj = await privateClient?.send(new GetObjectCommand({ Bucket: privateBucket, Key: key }));
+    const body = obj?.Body ? Buffer.from(await obj.Body.transformToByteArray()) : await getPrivateObject({ key });
     const hash = sha256Hex(body);
     const backupKey = `${prefix}documents/${key}`;
     await client.send(new PutObjectCommand({
       Bucket: backupBucket, Key: backupKey, Body: body,
-      ContentType: obj.ContentType ?? "application/octet-stream", ServerSideEncryption: "AES256",
+      ContentType: obj?.ContentType ?? "application/octet-stream", ServerSideEncryption: "AES256",
       Metadata: { sha256: hash },
     }));
     result.push({ key, backupKey, sha256: hash, byteSize: body.length });

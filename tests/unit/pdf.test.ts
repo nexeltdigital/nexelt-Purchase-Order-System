@@ -71,7 +71,7 @@ describe("Reference PDF fidelity", () => {
       "Customer PO Ref", "INT-EMAIL-26-00418", "Service / Platform", "Microsoft 365 (CSP)",
       "Tenant / Account ID", "acme-corp.onmicrosoft.com", "Order Action", "Domain", "domain.com",
       "Item / Description", "SKU", "M365-BUS-STD-A", "Qty", "Unit", "Rate", "Tax%", "Amount",
-      "Term: Annual | Auto-renew: Off", "Subtotal:", "47,500.00",
+      "Term: Annual", "Subtotal:", "47,500.00",
       "IGST/GST 18%:", "8,550.00", "GRAND TOTAL:", "56,050.00", "Amount in Words:",
       "Fifty-Six Thousand Fifty Rupees Only",
       "Approved electronically by the purchasing team. No handwritten signature is needed.",
@@ -81,9 +81,11 @@ describe("Reference PDF fidelity", () => {
     expect(norm(text)).not.toContain(norm("47,500.45"));
     expect(norm(text)).not.toContain(norm("56,050.56"));
     expect(norm(text)).not.toContain(norm("INTERNAL PLACEHOLDER REFERENCE"));
+    expect(norm(text)).not.toContain(norm("Auto-renew"));
+    expect(norm(text)).not.toContain(norm("Discount"));
   });
 
-  it("renders Type B internal placeholder PO with exact fields and disclosure banner", async () => {
+  it("labels internal customer POs without the red disclosure banner", async () => {
     const snapshot = baseSnapshot({
       poType: "INTERNAL_PLACEHOLDER", poNumber: "INT-EMAIL-26-00418", deliveryDue: "31-Dec-2026",
       orderReference: { ...baseSnapshot().orderReference, customerPoRef: "INT-EMAIL-26-00418", isPlaceholder: true },
@@ -96,7 +98,10 @@ describe("Reference PDF fidelity", () => {
     expect(text).toContain(norm("VENDOR (SUPPLIER)"));
     expect(text).toContain(norm("Acme Pvt Ltd"));
     expect(text).toContain(norm("Email: ap@acme.example"));
-    expect(text).toContain(norm("INTERNAL PLACEHOLDER REFERENCE — NOT A CUSTOMER-ISSUED PURCHASE ORDER"));
+    expect(text).toContain(norm("INTERNAL CUSTOMER PO"));
+    expect(text).not.toContain(norm("INTERNAL PLACEHOLDER REFERENCE"));
+    expect(text).not.toContain(norm("Auto-renew"));
+    expect(text).not.toContain(norm("Discount"));
     expect(text).not.toContain(norm("END CUSTOMER & ORDER REFERENCE")); // Type B has no separate end-customer block
     expect(text).toContain(norm("56,050.00"));
     expect(text).toContain(norm("Approved electronically by the purchasing team. No handwritten signature is needed."));
@@ -146,7 +151,7 @@ describe("Reference PDF fidelity", () => {
       }],
     });
     const text = norm(pdfText(await renderPoPdf(snapshot)));
-    expect(text).toContain(norm("Term: 02-Jan-2027 to 01-Jan-2028 | Auto-renew: Off"));
+    expect(text).toContain(norm("Term: 02-Jan-2027 to 01-Jan-2028"));
   });
 
   it("labels CGST/SGST and zero-rated GST correctly", () => {

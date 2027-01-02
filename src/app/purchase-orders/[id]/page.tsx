@@ -138,6 +138,12 @@ export default async function PoDetailPage({ params, searchParams }: { searchPar
         <Card>
           <CardHeader><CardTitle>Financial Summary</CardTitle><Badge tone="blue">{po.currency}</Badge></CardHeader>
           <CardContent className="space-y-3">
+            {po.poType === "VENDOR" && po.discountAmount.gt(0) && (
+              <div className="flex justify-between text-sm">
+                <span className="text-muted">Discount{po.discountType === "PERCENTAGE" ? " (" + po.discountValue.toString() + "%)" : ""}</span>
+                <span className="font-medium tabular-nums text-ink">−₹{formatINR(po.discountAmount)}</span>
+              </div>
+            )}
             <div className="flex justify-between text-sm"><span className="text-muted">Subtotal</span><span className="font-medium tabular-nums text-ink">{formatINR(po.subtotal)}</span></div>
             <div className="flex justify-between text-sm"><span className="text-muted">GST</span><span className="font-medium tabular-nums text-ink">{formatINR(po.gstAmount)}</span></div>
             <div className="flex items-baseline justify-between border-t border-line pt-3">

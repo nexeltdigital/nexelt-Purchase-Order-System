@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { DiscountError } from "@/lib/finance";
 import { ZodError } from "zod";
 import { AuthorizationError } from "@/lib/rbac-core";
 import { PoWorkflowError } from "@/lib/po-service";
@@ -7,6 +8,7 @@ import { assertSameOrigin } from "@/lib/csrf";
 export { assertSameOrigin };
 
 export function apiError(error: unknown) {
+  if (error instanceof DiscountError) return NextResponse.json({ error: error.message }, { status: 400 });
   if (error instanceof AuthorizationError) {
     return NextResponse.json({ error: error.message }, { status: error.status });
   }

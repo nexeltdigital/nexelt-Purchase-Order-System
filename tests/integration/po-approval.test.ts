@@ -4,16 +4,16 @@ import { PERMISSIONS, permissionsForRoles, type AuthContext } from "@/lib/rbac-c
 import {
   approveAndIssuePo,
   createDraftPo,
-  createRevision,
-  duplicatePo,
-  getRevisionSnapshot,
   rejectPo,
   requestChangesPo,
   resubmitPo,
   submitPo,
   updateChangesRequestedPo,
-  updateDraftPo,
   updatePendingPo,
+  updateDraftPo,
+  createRevision,
+  duplicatePo,
+  getRevisionSnapshot,
 } from "@/lib/po-service";
 import { renderPoPdf } from "@/lib/pdf/po-pdf";
 import { toDateInput } from "@/lib/utils";
@@ -183,6 +183,90 @@ beforeAll(async () => {
 });
 
 describe("isolated PO approval review workflow", () => {
+  it("issues independent internal prices and snapshots both vendor discount modes", async () => {
+    const original = poInput({ quantity: "1", unitRate: "2340" });
+    const input = { ...original, customerPoAvailability: undefined, originalPoNumber: undefined };
+    const percent = { ...input, discountType: "PERCENTAGE", discountValue: "2.5" };
+    const fixed = { ...input, discountType: "FIXED", discountValue: "100.00" };
+    await expect(createDraftPo(staff, { ...fixed, poType: "INTERNAL_PLACEHOLDER", vendorId: null })).rejects.toThrow();
+    const draft = await createDraftPo(staff, percent);
+    expect(draft.grandTotal.toFixed(2)).toBe("2692.17");
+    await expect(updateDraftPo(staff, draft.id, { ...fixed, discountValue: "2340.01" })).rejects.toThrow();
+    const edited = await updateDraftPo(staff, draft.id, fixed);
+    expect(edited.grandTotal.toFixed(2)).toBe("2643.20");
+    await submitPo(staff, draft.id);
+    await updatePendingPo(admin, draft.id, percent);
+    const issued = await approveAndIssuePo(admin, draft.id);
+    expect(issued.revisionIds).toHaveLength(2);
+    const internal = await getRevisionSnapshot(issued.revisionIds[0]!);
+    expect(internal?.financial).toMatchObject({ subtotal: "2340.00", gstAmount: "421.20", grandTotal: "2761.20" });
+    expect(internal?.financial).not.toHaveProperty("discountType");
+    const vendor = await getRevisionSnapshot(issued.revisionIds[1]!);
+    expect(vendor?.financial).toMatchObject({
+      discountType: "PERCENTAGE", discountValue: "2.5", discountAmount: "58.50",
+      subtotal: "2281.50", gstAmount: "410.67", grandTotal: "2692.17",
+    });
+    expect(vendor?.items[0]?.taxableAmount).toBe("2281.50");
+    const pdf1 = norm(pdfText(await renderPoPdf(vendor!)));
+    expect(pdf1).toContain(norm("Discount (2.5%):58.50Subtotal:2,281.50"));
+    expect(pdf1).toContain("2,692.17");
+    const revision = await createRevision(admin, draft.id, fixed, "Switch to fixed amount");
+    const snapshot = await getRevisionSnapshot(revision.id);
+    expect(snapshot?.financial).toMatchObject({ discountType: "FIXED", discountAmount: "100.00", grandTotal: "2643.20" });
+    const pdf2 = norm(pdfText(await renderPoPdf(snapshot!)));
+    expect(pdf2).toContain(norm("Discount:100.00Subtotal:2,240.00"));
+    expect(pdf2).toContain("2,643.20");
+    expect((await getRevisionSnapshot(issued.revisionIds[1]!))?.financial).toEqual(vendor?.financial);
+    const dup = await duplicatePo(staff, draft.id);
+    expect(dup.discountType).toBe("FIXED");
+    expect(dup.discountAmount.toFixed(2)).toBe("100.00");
+  });
+
+  it("retains original reference and renewal flags without hidden fields in edits and revisions", async () => {
+    const legacy = poInput();
+    const line = legacy.items[0]!;
+    const draft = await createDraftPo(staff, {
+      ...legacy, sourceReference: "Existing reference",
+      items: [line, { ...line, lineNo: 2, autoRenew: true }],
+    });
+    const kept = await prisma.purchaseOrderDraftItem.findFirstOrThrow({
+      where: { purchaseOrderId: draft.id, lineNo: 2 },
+    });
+    const input = {
+      poType: "VENDOR", customerId, vendorId, poDate: legacy.poDate, deliveryDue: legacy.deliveryDue,
+      items: [{ lineNo: 1, description: "Retained line", quantity: "2", unitRate: "100", taxRate: "18" }],
+    };
+    const edited = await updateDraftPo(staff, draft.id, {
+      ...input, items: [{ ...input.items[0], existingLineId: kept.id }],
+      taxTreatment: "IGST", placeOfSupplyStateCode: "27",
+    });
+    expect(edited).toMatchObject({
+      customerPoReferenceId: draft.customerPoReferenceId, sourceReference: "Existing reference",
+      taxTreatment: "GST", placeOfSupplyStateCode: null,
+    });
+    const ref = await prisma.customerPOReference.findUniqueOrThrow({ where: { id: edited.customerPoReferenceId! } });
+    expect(ref).toMatchObject({ kind: "ORIGINAL", originalPoNumber: legacy.originalPoNumber });
+    expect(ref.originalPoDate?.toISOString().slice(0, 10)).toBe(legacy.originalPoDate);
+    await submitPo(staff, draft.id);
+    const issue = await approveAndIssuePo(admin, draft.id);
+    expect(issue.revisionIds).toHaveLength(1);
+    await createRevision(admin, draft.id, input, "Check retention");
+    const revised = await prisma.purchaseOrder.findUniqueOrThrow({
+      where: { id: draft.id }, include: { revisions: { include: { items: true } } },
+    });
+    expect(revised.revisions).toHaveLength(2);
+    for (const revision of revised.revisions) {
+      expect(revision.items[0]?.autoRenew).toBe(true);
+      expect(revision.orderReferenceSnapshot).toMatchObject({
+        customerPoRef: legacy.originalPoNumber, sourceReference: "Existing reference",
+      });
+    }
+    const duplicate = await duplicatePo(admin, draft.id);
+    expect(duplicate.customerPoReferenceId).not.toBe(ref.id);
+    expect(duplicate.sourceCode).toBe("AUTO");
+    expect(duplicate.basePoNumber).toBeNull();
+  });
+
   it("denies staff admin edit and approval, then admin edits pending PO and issues it", async () => {
     const draft = await createDraftPo(staff, poInput());
     await submitPo(staff, draft.id);
@@ -312,7 +396,7 @@ describe("annual subscription dates across vendor and internal PO workflows", ()
       expect(snap1?.items[0]?.subscriptionStartDate).toBe("01-Mar-2027");
       expect(snap1?.items[0]?.subscriptionEndDate).toBe("29-Feb-2028");
       expect(norm(pdfText(await renderPoPdf(snap1!)))).toContain(
-        norm("Term: 01-Mar-2027 to 29-Feb-2028 | Auto-renew: Off"),
+        norm("Term: 01-Mar-2027 to 29-Feb-2028"),
       );
 
       // Duplicate copies the dates; editing the duplicate can recalculate them independently.
@@ -340,7 +424,7 @@ describe("annual subscription dates across vendor and internal PO workflows", ()
       expect(snap2?.items[0]?.subscriptionStartDate).toBe("02-Jan-2027");
       expect(snap2?.items[0]?.subscriptionEndDate).toBe("01-Jan-2028");
       expect(norm(pdfText(await renderPoPdf(snap2!)))).toContain(
-        norm("Term: 02-Jan-2027 to 01-Jan-2028 | Auto-renew: Off"),
+        norm("Term: 02-Jan-2027 to 01-Jan-2028"),
       );
       const stillRev1 = await getRevisionSnapshot(rev1.id);
       expect(stillRev1?.items[0]?.subscriptionStartDate).toBe("01-Mar-2027");

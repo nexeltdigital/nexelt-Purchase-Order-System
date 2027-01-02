@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
@@ -29,6 +30,40 @@ export function assertSafeStorageKey(key: string): void {
   }
 }
 
+// The owner provisions this directory once, outside the app and public web roots.
+// Never create it implicitly or fall back to a deployment directory.
+export function documentStorageProvider() {
+  if (process.env.DOCUMENT_STORAGE_PROVIDER) return process.env.DOCUMENT_STORAGE_PROVIDER;
+  if (!process.env.DOCUMENT_STORAGE_BUCKET && (process.env.NEXT_PUBLIC_APP_URL?.match(/^https:\/\/po\.nexelt\.com\/?$/) ||
+      process.cwd().startsWith(path.join(/*turbopackIgnore: true*/ homedir(), "domains", "po.nexelt.com", "hbuilds") + path.sep))) {
+    return "private-home";
+  }
+  return "s3";
+}
+
+async function privateHomePath(key: string, writing: boolean): Promise<string> {
+  assertSafeStorageKey(key);
+  const parts = key.split("/");
+  if (parts.some(part => !part || part === ".")) throw new Error("Unsafe storage path");
+  const base = path.join(/*turbopackIgnore: true*/ homedir(), ".nexelt-po-documents");
+  const root = await realpath(base);
+  const info = await lstat(base);
+  if (!info.isDirectory() || root !== base || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0 ||
+      root === process.cwd() || root.startsWith(process.cwd() + path.sep) ||
+      root.split(path.sep).some(name => ["public_html", "hbuilds", "public"].includes(name))) {
+    throw new Error("Private document directory must be owner-only and outside the deployment");
+  }
+  let parent = root;
+  for (const part of parts.slice(0, -1)) {
+    parent = path.join(/*turbopackIgnore: true*/ parent, part);
+    if (writing) await mkdir(parent, { recursive: true, mode: 0o700 });
+    if (!(await lstat(parent)).isDirectory()) throw new Error("Unsafe storage path");
+  }
+  const target = path.join(/*turbopackIgnore: true*/ parent, parts[parts.length - 1]!);
+  if (!writing && !(await lstat(target)).isFile()) throw new Error("Unsafe storage path");
+  return target;
+}
+
 /** Never expose a delete operation for permanent documents. */
 export async function putPrivateObject(params: {
   key: string;
@@ -42,9 +77,13 @@ export async function putPrivateObject(params: {
   const sha256 = createHash("sha256").update(params.body).digest("hex");
   const prefix = params.prefix ?? process.env.DOCUMENT_STORAGE_PREFIX ?? "";
   const key = `${prefix}${params.key}`;
-  const provider = process.env.DOCUMENT_STORAGE_PROVIDER ?? "s3";
+  const storage = documentStorageProvider();
+  if (storage === "private-home") {
+    await writeFile(await privateHomePath(key, true), params.body, { flag: "wx", mode: 0o600 });
+    return { key, byteSize: params.body.length, sha256 };
+  }
 
-  if (provider === "local-private") {
+  if (storage === "local-private") {
     // Development / automated testing only. Refused in production so that
     // permanent documents can never land in a deployment-local directory.
     if (process.env.NODE_ENV === "production") {
@@ -83,9 +122,10 @@ export async function getPrivateObject(params: {
   assertSafeStorageKey(params.key);
   const prefix = params.prefix ?? process.env.DOCUMENT_STORAGE_PREFIX ?? "";
   const key = prefix && !params.key.startsWith(prefix) ? prefix + params.key : params.key;
-  const provider = process.env.DOCUMENT_STORAGE_PROVIDER ?? "s3";
+  const storage = documentStorageProvider();
+  if (storage === "private-home") return readFile(await privateHomePath(key, false));
 
-  if (provider === "local-private") {
+  if (storage === "local-private") {
     if (process.env.NODE_ENV === "production") {
       throw new Error("local-private storage is forbidden in production");
     }

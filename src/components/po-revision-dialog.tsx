@@ -7,10 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Alert, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Label } from "@/components/ui/primitives";
 import { addAnnualSubscriptionEndDate, isSubscriptionEndBeforeStart } from "@/lib/subscription-dates";
 
+import type { DiscountInput } from "@/lib/finance";
+import { noDiscount, PoFinancialSummary } from "@/components/po-financial-summary";
+
 interface EditableLine {
   description: string; sku: string; quantity: string; unit: string; unitRate: string;
   taxRate: string; subscriptionStartDate: string; subscriptionEndDate: string;
-  subscriptionTerm: string; autoRenew: boolean;
+  subscriptionTerm: string;
 }
 
 export function PoRevisionDialog({ poId, open, onOpenChange }: {
@@ -18,6 +21,7 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
 }) {
   const router = useRouter();
   const busyRef = useRef(false);
+  const [discount, setDiscount] = useState<DiscountInput>(noDiscount);
   const [reason, setReason] = useState("");
   const [paymentTerms, setPaymentTerms] = useState("");
   const [deliveryDue, setDeliveryDue] = useState("");
@@ -35,6 +39,7 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
       const latest=po.revisions?.[0];
       const source=latest?.items??po.draftItems??[];
       setBase(po);
+      setDiscount({ discountType: po.discountType ?? "NONE", discountValue: String(po.discountValue ?? "0") });
       setPaymentTerms(latest?.paymentTerms??po.paymentTerms ?? "Net 30");
       setDeliveryDue(String(latest?.deliveryDue??po.deliveryDue??"").slice(0,10));
       setLines(source.map((i: Record<string, unknown>) => ({
@@ -43,7 +48,7 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
         unitRate: String(i.unitRate ?? "0.00"), taxRate: String(i.taxRate ?? "18.00"),
         subscriptionStartDate: i.subscriptionStartDate ? String(i.subscriptionStartDate).slice(0, 10) : "",
         subscriptionEndDate: i.subscriptionEndDate ? String(i.subscriptionEndDate).slice(0, 10) : "",
-        subscriptionTerm: String(i.subscriptionTerm ?? "Annual"), autoRenew: Boolean(i.autoRenew),
+        subscriptionTerm: String(i.subscriptionTerm ?? "Annual"),
       })));
     }).catch(() => {if(!cancelled)setError("Could not load PO details")});
     return ()=>{cancelled=true};
@@ -59,13 +64,8 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
     busyRef.current = true;
     setBusy(true); setError("");
     const input = {
+      ...(base.poType === "VENDOR" ? discount : {}),
       poType: base.poType, customerId: base.customerId, vendorId: base.vendorId,
-      customerPoAvailability: (base.customerPoRef as { kind?: string } | null)?.kind ?? "PLACEHOLDER",
-      originalPoNumber: (base.customerPoRef as { originalPoNumber?: string | null } | null)?.originalPoNumber ?? null,
-      originalPoDate: (base.customerPoRef as {originalPoDate?:string})?.originalPoDate?.slice(0,10)??null,
-      taxTreatment:base.taxTreatment,placeOfSupplyStateCode:base.placeOfSupplyStateCode,
-      placeholderSource: (base.customerPoRef as { sourceCode?: string | null } | null)?.sourceCode ?? null,
-      sourceReference: base.sourceReference ?? null,
       poDate: base.poDate ? String(base.poDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
       deliveryDue, paymentTerms, currency: base.currency,
       servicePlatform: base.servicePlatform, tenantAccountId: base.tenantAccountId,
@@ -75,7 +75,7 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
         quantity: l.quantity, unit: l.unit, unitRate: l.unitRate, taxRate: l.taxRate,
         subscriptionStartDate: l.subscriptionStartDate || null,
         subscriptionEndDate: l.subscriptionEndDate || null,
-        subscriptionTerm: l.subscriptionTerm || null, autoRenew: l.autoRenew,
+        subscriptionTerm: l.subscriptionTerm || null,
       })),
     };
     try {
@@ -134,6 +134,12 @@ export function PoRevisionDialog({ poId, open, onOpenChange }: {
             </div>
           ))}
         </div>
+        {base?.poType === "VENDOR" && (
+          <div className="mt-4 border-t border-line pt-4">
+            <PoFinancialSummary poType="VENDOR" customerId={String(base.customerId)} vendorId={String(base.vendorId)}
+              items={lines} discount={discount} onChange={setDiscount} disabled={busy} />
+          </div>
+        )}
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button size="sm" disabled={busy || !base || !reason.trim()} onClick={submit}>{busy ? "Creating..." : "Create Revision"}</Button>
