@@ -34,7 +34,9 @@ export function taxLabel(snapshot: PoPdfSnapshot): string {
   const treatment = snapshot.items[0]?.taxTreatment ?? "GST";
   const rates = [...new Set(snapshot.items.map((i) => compactRate(i.taxRate)))].join(", ");
   if (treatment === "ZERO_RATED") return "Zero-Rated GST";
+  if (treatment === "GST") return "GST " + rates;
   if (treatment === "CGST_SGST") {
+    if (rates.includes(",")) return "CGST + SGST";
     const half = snapshot.items[0] ? compactRate(Number(snapshot.items[0].taxRate) / 2) : "0%";
     return `CGST ${half} + SGST ${half}`;
   }
@@ -48,7 +50,7 @@ function drawRule(doc: PDFKit.PDFDocument, y: number, color = LINE) {
 function drawHeader(doc: PDFKit.PDFDocument, snapshot: PoPdfSnapshot, y: number): number {
   doc.rect(MARGIN, y, CONTENT_WIDTH, 30).fill(BLUE);
   doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(15)
-    .text("PURCHASE ORDER", MARGIN, y + 8, { width: CONTENT_WIDTH, align: "center" });
+    .text(snapshot.poType === "VENDOR" ? "PURCHASE ORDER" : "INTERNAL CUSTOMER PO", MARGIN, y + 8, { width: CONTENT_WIDTH, align: "center" });
   return y + 40;
 }
 
@@ -103,7 +105,7 @@ function drawParties(doc: PDFKit.PDFDocument, snapshot: PoPdfSnapshot, y: number
   const rightX = MARGIN + colW + 24;
 
   // Type B follows the reference PDF: Nexelt = BUYER (BILL TO),
-  // end customer = VENDOR (SUPPLIER), with a placeholder disclosure banner.
+  // end customer = VENDOR (SUPPLIER).
   const rightParty: PartySnapshot = snapshot.poType === "VENDOR"
     ? snapshot.vendor ?? { name: "", addressLines: [], city: "", state: "" }
     : snapshot.customer;
@@ -142,15 +144,6 @@ function drawParties(doc: PDFKit.PDFDocument, snapshot: PoPdfSnapshot, y: number
   y += 6;
   drawRule(doc, y);
   return y + 12;
-}
-
-function drawPlaceholderBanner(doc: PDFKit.PDFDocument, y: number): number {
-  doc.rect(MARGIN, y, CONTENT_WIDTH, 22).fill("#FEF2F2").strokeColor(RED).lineWidth(0.6).stroke();
-  doc.font("Helvetica-Bold").fontSize(8.5).fillColor(RED).text(
-    "INTERNAL PLACEHOLDER REFERENCE — NOT A CUSTOMER-ISSUED PURCHASE ORDER",
-    MARGIN + 8, y + 6, { width: CONTENT_WIDTH - 16, align: "center" },
-  );
-  return y + 30;
 }
 
 function drawOrderReference(doc: PDFKit.PDFDocument, snapshot: PoPdfSnapshot, y: number): number {
@@ -227,8 +220,7 @@ function drawItems(doc: PDFKit.PDFDocument, snapshot: PoPdfSnapshot, startY: num
     } else if (item.subscriptionTerm) {
       termParts.push(item.subscriptionTerm);
     }
-    termParts.push(`Auto-renew: ${item.autoRenew ? "On" : "Off"}`);
-    doc.font("Helvetica").fontSize(8).fillColor(MUTED)
+    if (termParts.length) doc.font("Helvetica").fontSize(8).fillColor(MUTED)
       .text(`Term: ${termParts.join(" | ")}`, COLS.description.x + 2, baseline + rowHeight - 16, {
         width: CONTENT_WIDTH - COLS.description.w,
       });
@@ -245,16 +237,35 @@ function drawTotalsAndFooter(doc: PDFKit.PDFDocument, snapshot: PoPdfSnapshot, y
   const valueX = MARGIN + 380;
   const valueW = CONTENT_WIDTH - 380;
 
-  if (y + 120 > PAGE_HEIGHT - 60) {
+  const { discountType, discountValue, discountAmount } = snapshot.financial;
+  const discounted = snapshot.poType === "VENDOR" && (discountType === "FIXED" || discountType === "PERCENTAGE")
+    && discountAmount && discountAmount !== "0.00";
+
+  if (y + (discounted ? 136 : 120) > PAGE_HEIGHT - 60) {
     doc.addPage();
     y = MARGIN;
+  }
+
+  if (discounted) {
+    const label = discountType === "PERCENTAGE" ? "Discount (" + discountValue + "%):" : "Discount:";
+    doc.font("Helvetica").fontSize(9.5).fillColor(MUTED).text(label, labelX - 55, y, { width: 133, align: "right" });
+    const amount = formatINR(discountAmount);
+    doc.font("Helvetica-Bold").fillColor(DARK).text(amount, valueX, y, { width: valueW, align: "right" });
+    // Standard PDF Helvetica lacks the rupee glyph. Draw the minus and ₹ beside the aligned amount.
+    const x = valueX + valueW - doc.widthOfString(amount) - 7;
+    doc.save().translate(x, y + 0.5).strokeColor(DARK).lineWidth(0.85)
+      .moveTo(-6, 3.7).lineTo(-2, 3.7)
+      .moveTo(0, 0).lineTo(5.2, 0).moveTo(0, 1.6).lineTo(5.2, 1.6)
+      .moveTo(1, 0).bezierCurveTo(5.2, 0, 5.2, 3.6, 0.7, 3.6).lineTo(4.5, 7.1)
+      .stroke().restore();
+    y += 16;
   }
 
   doc.font("Helvetica").fontSize(9.5).fillColor(MUTED).text("Subtotal:", labelX, y, { width: 78, align: "right" });
   doc.font("Helvetica-Bold").fillColor(DARK).text(formatINR(snapshot.financial.subtotal), valueX, y, { width: valueW, align: "right" });
   y += 16;
 
-  doc.font("Helvetica").fontSize(9.5).fillColor(MUTED).text(`${taxLabel(snapshot)}:`, labelX, y, { width: 78, align: "right" });
+  doc.font("Helvetica").fontSize(9.5).fillColor(MUTED).text(`${taxLabel(snapshot)}:`, labelX - 55, y, { width: 133, align: "right" });
   doc.font("Helvetica-Bold").fillColor(DARK).text(formatINR(snapshot.financial.gstAmount), valueX, y, { width: valueW, align: "right" });
   y += 10;
   drawRule(doc, y, "#94A3B8");
@@ -333,9 +344,6 @@ export async function renderPoPdf(snapshot: PoPdfSnapshot, options?: {
       }
       y = drawHeader(doc, snapshot, y);
       y = drawInfoBlock(doc, snapshot, y);
-      if (snapshot.approval.isPlaceholder) {
-        y = drawPlaceholderBanner(doc, y);
-      }
       y = drawParties(doc, snapshot, y);
       if (snapshot.poType === "VENDOR") {
         y = drawOrderReference(doc, snapshot, y);

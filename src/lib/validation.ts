@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSubscriptionEndBeforeStart, isValidIsoDate } from "@/lib/subscription-dates";
 
 const email = z.string().trim().max(191).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Invalid email address");
 const dateStr = z.iso.date("Enter a valid date");
@@ -53,8 +54,6 @@ export const productSchema = z.strictObject({
   defaultPurchaseRate: moneyStr.default("0.00"),
   defaultGstRate: taxRateStr.default("18.00"),
   subscriptionType: z.string().trim().max(80).optional().nullable(),
-  billingFrequency: z.string().trim().max(40).optional().nullable(),
-  defaultCommitmentPeriod: z.string().trim().max(40).optional().nullable(),
   isActive: z.boolean().default(true),
 });
 
@@ -76,7 +75,7 @@ export const companySchema = z.strictObject({
   ),
 });
 
-export const draftItemSchema = z.strictObject({
+export const draftItemFields = z.strictObject({
   lineNo: z.number().int().min(1).max(500),
   description: z.string().trim().min(2).max(500),
   sku: z.string().trim().max(64).optional().nullable(),
@@ -87,17 +86,41 @@ export const draftItemSchema = z.strictObject({
   subscriptionStartDate: dateStr.optional().nullable(),
   subscriptionEndDate: dateStr.optional().nullable(),
   subscriptionTerm: z.string().trim().max(120).optional().nullable(),
+  existingLineId: z.uuid().nullish(),
   autoRenew: z.boolean().default(false),
 });
 
+export const draftItemSchema = draftItemFields.superRefine((item, ctx) => {
+  if (
+    item.subscriptionStartDate && !isValidIsoDate(item.subscriptionStartDate)
+  ) {
+    ctx.addIssue({ code: "custom", path: ["subscriptionStartDate"], message: "Enter a valid subscription start date" });
+  }
+  if (item.subscriptionEndDate && !isValidIsoDate(item.subscriptionEndDate)) {
+    ctx.addIssue({ code: "custom", path: ["subscriptionEndDate"], message: "Enter a valid subscription end date" });
+  }
+  if (isSubscriptionEndBeforeStart(item.subscriptionStartDate, item.subscriptionEndDate)) {
+    ctx.addIssue({ code: "custom", path: ["subscriptionEndDate"], message: "Subscription end date cannot be earlier than the start date" });
+  }
+});
+
+export const referenceSourceSchema = z.enum(["AUTO", "EMAIL", "REN", "SO"]);
+
+export const discountFields = {
+  discountType: z.enum(["NONE", "PERCENTAGE", "FIXED"]).default("NONE"),
+  discountValue: z.string().trim().regex(/^\d{1,12}(\.\d{1,4})?$/, "Enter a non-negative discount").default("0"),
+};
+
 export const poInputSchema = z.strictObject({
+  ...discountFields,
   poType: z.enum(["VENDOR", "INTERNAL_PLACEHOLDER"]),
   customerId: z.string().uuid(),
   vendorId: z.string().uuid().optional().nullable(),
-  customerPoAvailability: z.enum(["ORIGINAL", "PLACEHOLDER"]),
+  // Accepted for existing API clients. New forms omit all reference and tax fields.
+  customerPoAvailability: optionalText(z.enum(["ORIGINAL", "PLACEHOLDER"])),
   originalPoNumber: z.string().trim().max(80).optional().nullable(),
-  originalPoDate: dateStr.optional().nullable(),
-  placeholderSource: z.enum(["EMAIL", "REN", "SO"]).optional().nullable(),
+  originalPoDate: optionalText(dateStr),
+  placeholderSource: optionalText(referenceSourceSchema),
   sourceReference: z.string().trim().max(255).optional().nullable(),
   poDate: dateStr,
   deliveryDue: dateStr,
@@ -107,20 +130,21 @@ export const poInputSchema = z.strictObject({
   tenantAccountId: z.string().trim().max(191).optional().nullable(),
   orderAction: z.string().trim().max(80).optional().nullable(),
   domain: z.string().trim().max(191).optional().nullable(),
-  taxTreatment: z.enum(["IGST", "CGST_SGST", "GST", "ZERO_RATED"]).optional().nullable(),
-  placeOfSupplyStateCode: z.string().trim().regex(/^\d{2}$/, "Enter a two-digit state code").optional().nullable(),
+  taxTreatment: optionalText(z.enum(["IGST", "CGST_SGST", "GST", "ZERO_RATED"])),
+  placeOfSupplyStateCode: optionalText(z.string().trim().max(2)),
   notes: z.string().max(4000).optional().nullable(),
   items: z.array(draftItemSchema).min(1).max(100),
 }).superRefine((v, ctx) => {
+  if (v.poType !== "VENDOR" && v.discountType !== "NONE") {
+    ctx.addIssue({ code: "custom", path: ["discountType"], message: "Only vendor orders support discounts." });
+  }
   if (v.poType === "VENDOR" && !v.vendorId) {
     ctx.addIssue({ code: "custom", path: ["vendorId"], message: "Vendor is required for a vendor PO" });
   }
-  if (v.customerPoAvailability === "PLACEHOLDER" && !v.placeholderSource) {
-    ctx.addIssue({ code: "custom", path: ["placeholderSource"], message: "Source code (EMAIL/REN/SO) is required" });
-  }
-  if (v.customerPoAvailability === "ORIGINAL" && !v.originalPoNumber) {
-    ctx.addIssue({ code: "custom", path: ["originalPoNumber"], message: "Original customer PO number is required" });
-  }
+});
+
+export const reviewReasonSchema = z.strictObject({
+  reason: z.string().trim().min(3, "Enter a reason (at least 3 characters)").max(500, "Reason must be 500 characters or fewer"),
 });
 
 export const sequenceSettingsSchema = z.strictObject({

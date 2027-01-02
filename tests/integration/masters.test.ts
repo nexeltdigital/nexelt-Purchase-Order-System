@@ -27,19 +27,27 @@ describe("isolated MySQL master persistence", () => {
       state: "Gujarat",
       stateCode: "24",
     };
+    const { stateCode, ...customerParty } = party;
     const customer = await prisma.customer.create({
-      data: { ...author, ...customerSchema.parse({ ...party, customerCode: "C" + tag, billingEmail: "" }) },
+      data: { ...author, ...customerSchema.parse({ ...customerParty, customerCode: "C" + tag, billingEmail: "" }) },
     });
     expect(customer.billingEmail).toBeNull();
     const vendor = await prisma.vendor.create({
-      data: { ...author, ...vendorSchema.parse({ ...party, vendorCode: "V" + tag, gstin: "24abcde1234f1z5" }) },
+      data: { ...author, stateCode, ...vendorSchema.parse({ ...customerParty, vendorCode: "V" + tag, gstin: "24abcde1234f1z5" }) },
     });
     expect(vendor.gstin).toBe("24ABCDE1234F1Z5");
     const data = {
       ...author,
       ...productSchema.parse({ sku: tag, name: party.name, servicePlatform: "Test", defaultPurchaseRate: "101.25" }),
     };
-    const product = await prisma.product.create({ data });
+    const product = await prisma.product.create({
+      data: { ...data, billingFrequency: "Yearly", defaultCommitmentPeriod: "12 months" },
+    });
+    const edited = await prisma.product.update({
+      where: { id: product.id },
+      data: productSchema.parse({ sku: tag, name: party.name + " edited", servicePlatform: "Test", defaultPurchaseRate: "101.25" }),
+    });
+    expect(edited).toMatchObject({ billingFrequency: "Yearly", defaultCommitmentPeriod: "12 months" });
     expect(product.defaultPurchaseRate.toString()).toBe("101.25");
     expect([product, customer, vendor].every((r) => r.isActive)).toBe(true);
     await expect(prisma.product.create({ data })).rejects.toMatchObject({ code: "P2002" });

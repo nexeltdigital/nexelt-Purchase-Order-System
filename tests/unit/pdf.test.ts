@@ -1,44 +1,7 @@
-import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { renderPoPdf, taxLabel } from "@/lib/pdf/po-pdf";
+import { norm, pdfText } from "../helpers/pdf-text";
 import type { PoPdfSnapshot } from "@/lib/po-types";
-
-function pdfText(buffer: Buffer): string {
-  // PDFKit Flate-compresses content streams; inflate and collect text-showing literals.
-  const raw = buffer.toString("latin1");
-  const chunks: string[] = [];
-  const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-  let match: RegExpExecArray | null;
-  while ((match = streamRe.exec(raw)) !== null) {
-    const body = Buffer.from(match[1]!, "latin1");
-    let inflated: string;
-    try { inflated = inflateSync(body).toString("latin1"); } catch { inflated = body.toString("latin1"); }
-    for (const t of inflated.matchAll(/\((?:\\.|[^()\\])*\)\s*Tj/g)) {
-      chunks.push(t[0].replace(/\s*Tj$/, "").slice(1, -1).replace(/\\([()\\])/g, "$1"));
-    }
-    for (const t of inflated.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)) {
-      chunks.push(Buffer.from(t[1]!, "hex").toString("utf16le").replace(/\0/g, ""));
-    }
-    for (const arr of inflated.matchAll(/\[([\s\S]*?)\]\s*TJ/g)) {
-      for (const s of arr[1]!.matchAll(/\((?:\\.|[^()\\])*\)/g)) {
-        chunks.push(s[0].slice(1, -1).replace(/\\([()\\])/g, "$1"));
-      }
-      for (const h of arr[1]!.matchAll(/<([0-9A-Fa-f]+)>/g)) {
-        chunks.push(Buffer.from(h[1]!, "hex").toString("latin1"));
-      }
-    }
-    if (chunks.length === 0 && inflated.includes("Tj")) {
-      throw new Error(`Unparsed PDF text: ${inflated.slice(0, 800)}`);
-    }
-  }
-  // PDFKit encodes WinAnsi em/en dashes as 0x97/0x96 in Helvetica content streams.
-  return chunks.join("").replace(/\x97/g, "—").replace(/\x96/g, "–");
-}
-
-/** PDFKit splits text into kerned fragments; compare after collapsing all whitespace. */
-function norm(s: string): string {
-  return s.replace(/\s+/g, "");
-}
 
 function baseSnapshot(overrides: Partial<PoPdfSnapshot> = {}): PoPdfSnapshot {
   const company = {
@@ -107,7 +70,7 @@ describe("Reference PDF fidelity", () => {
       "Customer PO Ref", "INT-EMAIL-26-00418", "Service / Platform", "Microsoft 365 (CSP)",
       "Tenant / Account ID", "acme-corp.onmicrosoft.com", "Order Action", "Domain", "domain.com",
       "Item / Description", "SKU", "M365-BUS-STD-A", "Qty", "Unit", "Rate", "Tax%", "Amount",
-      "Term: Annual | Auto-renew: Off", "Subtotal:", "47,500.00",
+      "Term: Annual", "Subtotal:", "47,500.00",
       "IGST/GST 18%:", "8,550.00", "GRAND TOTAL:", "56,050.00", "Amount in Words:",
       "Fifty-Six Thousand Fifty Rupees Only",
       "This document is system generated and approved on system. Physical Signature is not required.",
@@ -117,9 +80,11 @@ describe("Reference PDF fidelity", () => {
     expect(norm(text)).not.toContain(norm("47,500.45"));
     expect(norm(text)).not.toContain(norm("56,050.56"));
     expect(norm(text)).not.toContain(norm("INTERNAL PLACEHOLDER REFERENCE"));
+    expect(norm(text)).not.toContain(norm("Auto-renew"));
+    expect(norm(text)).not.toContain(norm("Discount"));
   });
 
-  it("renders Type B internal placeholder PO with exact fields and disclosure banner", async () => {
+  it("labels internal customer POs without the red disclosure banner", async () => {
     const snapshot = baseSnapshot({
       poType: "INTERNAL_PLACEHOLDER", poNumber: "INT-EMAIL-26-00418", deliveryDue: "31-Dec-2026",
       orderReference: { ...baseSnapshot().orderReference, customerPoRef: "INT-EMAIL-26-00418", isPlaceholder: true },
@@ -132,7 +97,10 @@ describe("Reference PDF fidelity", () => {
     expect(text).toContain(norm("VENDOR (SUPPLIER)"));
     expect(text).toContain(norm("Acme Pvt Ltd"));
     expect(text).toContain(norm("Email: ap@acme.example"));
-    expect(text).toContain(norm("INTERNAL PLACEHOLDER REFERENCE — NOT A CUSTOMER-ISSUED PURCHASE ORDER"));
+    expect(text).toContain(norm("INTERNAL CUSTOMER PO"));
+    expect(text).not.toContain(norm("INTERNAL PLACEHOLDER REFERENCE"));
+    expect(text).not.toContain(norm("Auto-renew"));
+    expect(text).not.toContain(norm("Discount"));
     expect(text).not.toContain(norm("END CUSTOMER & ORDER REFERENCE")); // Type B has no separate end-customer block
     expect(text).toContain(norm("56,050.00"));
     expect(text).toContain(norm("Physical Signature is not required"));
@@ -143,6 +111,18 @@ describe("Reference PDF fidelity", () => {
     const text = norm(pdfText(await renderPoPdf(snapshot, { isDraftPreview: true })));
     expect(text).toContain(norm("DRAFT - NOT APPROVED"));
     expect(text).not.toContain(norm("Physical Signature is not required"));
+  });
+
+  it("prints both subscription dates in the existing term line without layout changes", async () => {
+    const snapshot = baseSnapshot({
+      items: [{
+        ...baseSnapshot().items[0]!,
+        subscriptionStartDate: "02-Jan-2027",
+        subscriptionEndDate: "01-Jan-2028",
+      }],
+    });
+    const text = norm(pdfText(await renderPoPdf(snapshot)));
+    expect(text).toContain(norm("Term: 02-Jan-2027 to 01-Jan-2028"));
   });
 
   it("labels CGST/SGST and zero-rated GST correctly", () => {

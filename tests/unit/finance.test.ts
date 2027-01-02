@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   amountInWordsIndian, calculateLine, calculateOrder, calculateTotals,
-  determineTaxTreatment, formatINR, formatTaxRate,
+  determineTaxTreatment, resolvePoTax, formatINR, formatTaxRate,
 } from "@/lib/finance";
 
 describe("Decimal financial arithmetic", () => {
@@ -70,4 +70,67 @@ describe("Decimal financial arithmetic", () => {
     expect(amountInWordsIndian("12500000")).toBe("One Crore Twenty-Five Lakh Rupees Only");
     expect(amountInWordsIndian("0.01")).toBe("One Paise Only");
   });
+});
+
+describe("automatic PO tax", () => {
+  const vendor = { gstin: "27ABCDE1234F1Z5", stateCode: "27" };
+  const local = { gstin: "27abcde1234f1z5" };
+  const other = { gstin: "24ABCDE1234F1Z5" };
+  const mixed = [{ taxRate: "0" }, { taxRate: "18.00" }];
+
+  it("uses both GSTINs and considers taxable lines after a zero-rate line", () => {
+    expect(resolvePoTax(vendor, local, mixed).taxTreatment).toBe("CGST_SGST");
+    expect(resolvePoTax(vendor, other, mixed)).toEqual({ taxTreatment: "IGST", placeOfSupplyStateCode: "24" });
+    expect(resolvePoTax(null, null, [{ taxRate: "0.00" }]).taxTreatment).toBe("ZERO_RATED");
+  });
+
+  it("keeps total GST unallocated for missing, invalid or conflicting registrations", () => {
+    for (const customer of [null, { stateCode: "24" }, { gstin: "INVALID" }, { ...local, stateCode: "24" }]) {
+      expect(resolvePoTax(vendor, customer, mixed)).toEqual({ taxTreatment: "GST", placeOfSupplyStateCode: null });
+    }
+    const { taxTreatment } = resolvePoTax(null, local, mixed);
+    expect(calculateLine({ quantity: "2", unitRate: "100", taxRate: "18", taxTreatment })).toMatchObject({
+      taxTreatment: "GST", totalTaxAmount: "36.00", lineTotal: "236.00",
+      cgstAmount: "0.00", sgstAmount: "0.00", igstAmount: "0.00",
+    });
+  });
+});
+
+describe("pre-tax vendor discount", () => {
+  const lines = [
+    { quantity: "1", unitRate: "100.00", taxRate: "5" },
+    { quantity: "2", unitRate: "150.00", taxRate: "18" },
+  ];
+
+  it("matches the percentage example and computes words from the net total", () => {
+    const { totals } = calculateOrder([{ quantity: "1", unitRate: "2340", taxRate: "18" }],
+      { discountType: "PERCENTAGE", discountValue: "2.5" });
+    expect(totals).toMatchObject({
+      originalSubtotal: "2340.00", discountAmount: "58.50", subtotal: "2281.50",
+      gstAmount: "410.67", grandTotal: "2692.17", amountInWords: amountInWordsIndian("2692.17"),
+    });
+  });
+
+  it.each([["FIXED", "10.00"], ["PERCENTAGE", "2.5"]] as const)(
+    "allocates a %s discount before computing each GST rate", (discountType, discountValue) => {
+      const order = calculateOrder(lines, { discountType, discountValue });
+      expect(order.lines.map(l => [l.taxableAmount, l.totalTaxAmount])).toEqual([["97.50","4.88"], ["292.50","52.65"]]);
+      expect(order.totals).toMatchObject({ subtotal: "390.00", gstAmount: "57.53", grandTotal: "447.53" });
+    },
+  );
+
+  it("reconciles fractional paise, including zero and fully discounted lines", () => {
+    const small = ["0", "0.01", "0.01", "0.01"].map(unitRate => ({ ...lines[0]!, unitRate }));
+    const order = calculateOrder(small, { discountType: "FIXED", discountValue: "0.02" });
+    expect(order.lines.map(l => l.taxableAmount)).toEqual(["0.00", "0.00", "0.00", "0.01"]);
+    expect(calculateOrder(lines, { discountType: "PERCENTAGE", discountValue: "100" }).totals.grandTotal).toBe("0.00");
+    expect(calculateOrder(lines, { discountType: "FIXED", discountValue: "400" }).totals.grandTotal).toBe("0.00");
+    expect(calculateOrder(lines).totals).toMatchObject({ discountType: "NONE", discountAmount: "0.00", grandTotal: "459.00" });
+  });
+
+  it.each([["FIXED", "400.01"], ["FIXED", "1.001"], ["FIXED", "-1"], ["PERCENTAGE", "100.01"], ["PERCENTAGE", "-1"]] as const)(
+    "rejects invalid %s %s", (discountType, discountValue) => {
+      expect(() => calculateOrder(lines, { discountType, discountValue })).toThrow();
+    },
+  );
 });

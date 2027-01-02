@@ -10,7 +10,7 @@ const db = new URL(process.env.DATABASE_URL);
 assert.equal(db.hostname, "127.0.0.1");
 assert.equal(db.pathname, "/nexelt_audit_test");
 assert.equal(process.env.TEST_DATABASE_URL, process.env.DATABASE_URL);
-assert.match(url, /^http:\/\/127\.0\.0\.1:3368$/);
+assert.match(url, /^http:\/\/127\.0\.0\.1:(?:3368|3381)$/);
 assert.equal(process.env.INITIAL_ADMIN_EMAIL, "qa@example.test");
 assert.ok(process.env.INITIAL_ADMIN_PASSWORD);
 async function run() {
@@ -41,7 +41,7 @@ async function run() {
     console.log("logged in");
 
     const tag = "QA" + Date.now().toString().slice(-6);
-    const address = { addressLine1: "Test Lane", city: "Mumbai", state: "Maharashtra", stateCode: "27" };
+    const address = { addressLine1: "Test Lane", city: "Mumbai", state: "Maharashtra", gstin: "27ABCDE1234F1Z5" };
     const records = {
       customers: address,
       vendors: { ...address, gstin: "27abcde1234f1z5" },
@@ -64,6 +64,10 @@ async function run() {
       await go(entity === "users" ? "/admin/users" : "/masters/" + entity);
       let name = tag + entity;
       await click("Add " + table);
+      if (entity === "products") {
+        await page.locator("#master-sku").waitFor();
+        assert.equal(await page.locator("#master-billingFrequency, #master-defaultCommitmentPeriod").count(), 0);
+      }
       for (const [key, val] of Object.entries({ name, ...fields }))
         await page.fill((entity === "users" ? "#user-" : "#master-") + key, val);
       await click("Save");
@@ -73,6 +77,10 @@ async function run() {
       await click("View", row(name));
       await click("Close");
       await click("Edit", row(name));
+      if (entity === "products") {
+        await page.locator("#master-sku").waitFor();
+        assert.equal(await page.locator("#master-billingFrequency, #master-defaultCommitmentPeriod").count(), 0);
+      }
       name += " Edit";
       await page.fill(entity === "users" ? "#user-name" : "#master-name", name);
       await click("Save");
@@ -108,8 +116,14 @@ async function run() {
     const product = { sku: tag },
       customer = { name: tag + "customers Edit" },
       vendor = { name: tag + "vendors Edit" };
+    const checkForm = async () => {
+      await page.locator("#po-type:enabled").waitFor();
+      assert.equal(await page.locator("#pos-code, #tax-treatment, #availability, #orig-po, #orig-date, #orig-file, #placeholder-source, #source-ref").count(), 0);
+      assert.equal(await page.getByText(/^(Auto-renew|Customer PO Reference|Placeholder Source)$/).count(), 0);
+    };
     for (const internal of [false, true]) {
       await go("/purchase-orders/new");
+      await checkForm();
       if (internal) await page.selectOption("#po-type", "INTERNAL_PLACEHOLDER");
       const selectParty = async (placeholder, name) => {
         await page.getByRole("button", { name: placeholder }).click();
@@ -118,11 +132,24 @@ async function run() {
       await selectParty("Search customer...", customer.name);
       if (!internal) {
         await selectParty("Search vendor...", vendor.name);
-        await page.selectOption("#availability", "ORIGINAL");
-        await page.fill("#orig-po", tag);
       }
       await page.selectOption("#sku-0", product.sku);
+      await page.fill("#sub-start-0", "2027-01-04");
+      assert.equal(await page.inputValue("#sub-end-0"), "2028-01-03");
+      await page.fill("#sub-start-0", "2027-03-01");
+      assert.equal(await page.inputValue("#sub-end-0"), "2028-02-29");
+      await page.fill("#sub-end-0", "2028-03-31");
       await click("Add line");
+      await page.fill("#sub-start-1", "2028-02-29");
+      assert.equal(await page.inputValue("#sub-end-1"), "2029-02-28");
+      assert.equal(await page.inputValue("#sub-end-0"), "2028-03-31");
+      if (internal) {
+        assert.equal(await page.locator("#discount-type, #discount-value").count(), 0);
+      } else {
+        assert.equal(await page.inputValue("#discount-type"), "NONE");
+        await page.selectOption("#discount-type", "PERCENTAGE");
+        await page.fill("#discount-value", "2.5");
+      }
       await page.getByRole("button", { name: "Remove" }).last().click();
       await click("Save Draft");
       await page.waitForURL(/saved=draft/);
@@ -131,6 +158,14 @@ async function run() {
       await page.waitForLoadState("networkidle");
       await page.locator("#notes").waitFor();
       await page.locator("#notes:enabled").waitFor();
+      await checkForm();
+      assert.equal(await page.inputValue("#sub-end-0"), "2028-03-31");
+      if (!internal) {
+        assert.equal(await page.inputValue("#discount-value"), "2.5");
+        await page.selectOption("#discount-type", "FIXED");
+        await page.fill("#discount-value", "10.50");
+        await page.getByText("112.95", { exact: true }).waitFor();
+      }
       await page.fill("#notes", tag + " updated");
       await click("Save Draft");
       await page.waitForURL(/saved=draft/);
@@ -140,6 +175,23 @@ async function run() {
       console.log("preview", draft.status(), draft.headers()["content-type"]);
       assert.equal(draft.status(), 200);
       await click("Submit for Approval");
+      if (!internal) {
+        await page.getByRole("link", { name: "Edit PO" }).click();
+        await checkForm();
+        assert.equal(await page.inputValue("#discount-type"), "FIXED");
+        await page.selectOption("#discount-type", "PERCENTAGE");
+        await page.fill("#discount-value", "2.5");
+        await page.getByText("120.36", { exact: true }).waitFor();
+        await page.fill("#notes", tag + " admin edit");
+        await click("Save Changes (Keep Pending Approval)");
+        await click("Request Changes");
+        await page.fill("#review-reason", "Please correct notes");
+        await click("Confirm Request Changes");
+        await page.getByRole("link", { name: "Edit & Correct" }).click();
+        await checkForm();
+        await page.fill("#notes", tag + " corrected");
+        await click("Save & Resubmit for Approval");
+      }
       await click("Approve & Issue");
       await page.getByRole("link", { name: "Download PDF" }).waitFor();
       const pdf = async () => {
@@ -151,6 +203,13 @@ async function run() {
         return { link, hash: createHash("sha256").update(bytes).digest("hex") };
       };
       const first = await pdf();
+      const [issued] = await sql.query(
+        "SELECT p.basePoNumber, r.placeholderPoNumber FROM PurchaseOrder p JOIN CustomerPOReference r ON r.id=p.customerPoReferenceId WHERE p.id=?",
+        [id],
+      );
+      assert.match(issued.placeholderPoNumber, /^INT-AUTO-\d{2}-\d{5}$/);
+      if (internal) assert.equal(issued.basePoNumber, issued.placeholderPoNumber);
+      else assert.match(issued.basePoNumber, /^PO-/);
       const [doc] = await sql.query("SELECT sha256 FROM PurchaseOrderDocument WHERE purchaseOrderId=?", [id]);
       assert.equal(first.hash, doc.sha256);
       console.log("PASS issue and checksum", internal);
@@ -158,18 +217,28 @@ async function run() {
         await click("Create Revision");
         await page.locator("#rev-terms").waitFor();
         await page.waitForFunction(() => document.querySelector("#rev-terms")?.value);
+        assert.equal(await page.inputValue("#discount-type"), "PERCENTAGE");
+        await page.selectOption("#discount-type", "FIXED");
+        await page.fill("#discount-value", "10.50");
+        await page.getByText("112.95", { exact: true }).waitFor();
         await page.fill("#rev-reason", "Audit revision");
         await page.fill("#rev-terms", "Net 45");
         await click("Create Revision", page.getByRole("dialog"));
         await page.getByText("Rev 02", { exact: true }).first().waitFor();
         assert.notEqual((await pdf()).hash, first.hash);
         await click("Cancel PO");
-        await page.fill("#cancel-reason", "Test completed");
+        await page.fill("#review-reason", "Test completed");
         await click("Confirm Cancellation");
         await page.getByText("Test completed", { exact: false }).first().waitFor();
         const bytes = await (await page.request.get(first.link)).body();
         assert.equal(createHash("sha256").update(bytes).digest("hex"), first.hash);
         console.log("PASS revision cancellation retention");
+        await click("Duplicate as Draft");
+        await page.getByRole("link", { name: "Edit Draft" }).click();
+        await checkForm();
+        await click("Save Draft");
+        await page.waitForURL(/saved=draft/);
+        assert.notEqual(new URL(page.url()).pathname.split("/").pop(), id);
       }
     }
     await btn("Sign out").first().click();

@@ -19,11 +19,20 @@ export interface PoRow {
   currentRevisionNo: number;
 }
 
-const STATUS_TONE = { DRAFT: "slate", PENDING_APPROVAL: "amber", APPROVED: "green", CANCELLED: "red" } as const;
+const STATUS_TONE = {
+  DRAFT: "slate",
+  PENDING_APPROVAL: "amber",
+  CHANGES_REQUESTED: "amber",
+  REJECTED: "red",
+  APPROVED: "green",
+  CANCELLED: "red",
+} as const;
 const TABS = [
   { value: "", label: "All" },
   { value: "DRAFT", label: "Draft" },
   { value: "PENDING_APPROVAL", label: "Pending Approval" },
+  { value: "CHANGES_REQUESTED", label: "Changes Requested" },
+  { value: "REJECTED", label: "Rejected" },
   { value: "APPROVED", label: "Approved" },
   { value: "CANCELLED", label: "Cancelled" },
 ];
@@ -101,7 +110,7 @@ export function PoTable({ rows, title = "Purchase Orders", defaultStatus = "", d
               <td className="px-4 py-3 text-muted">{r.vendor?.name ?? r.customer.name}</td>
               <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-muted">{r.customerPoRef?.placeholderPoNumber ?? r.customerPoRef?.originalPoNumber ?? "—"}</td>
               <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums text-ink">{Number(r.grandTotal).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
-              <td className="whitespace-nowrap px-4 py-3"><Badge tone={STATUS_TONE[r.status as keyof typeof STATUS_TONE] ?? "slate"}>{r.status.replace("_", " ")}</Badge></td>
+              <td className="whitespace-nowrap px-4 py-3"><Badge tone={STATUS_TONE[r.status as keyof typeof STATUS_TONE] ?? "slate"}>{r.status.replace(/_/g, " ")}</Badge></td>
               <td className="whitespace-nowrap px-4 py-3 text-right">
                 <Link href={`/purchase-orders/${r.id}`} className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-brand-ink" aria-label={`Open ${r.basePoNumber ?? "draft"}`}>
                   Open <ArrowUpRight className="h-3.5 w-3.5" />

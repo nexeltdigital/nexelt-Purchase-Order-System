@@ -3,7 +3,7 @@ import Decimal from "decimal.js";
 import { Prisma } from "@/generated/prisma/client";
 import {
   FileText, Clock3, CheckCircle2, IndianRupee, PlusCircle, ClipboardCheck,
-  BarChart3, ShieldCheck, DatabaseBackup, ArrowUpRight, Building2, Truck,
+  BarChart3, ShieldCheck, DatabaseBackup, ArrowUpRight, Building2, Truck, MessageSquareWarning,
 } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requirePermission, PERMISSIONS } from "@/lib/rbac";
@@ -16,7 +16,14 @@ export const dynamic = "force-dynamic";
 
 const ZERO = new Decimal("0");
 const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const STATUS_TONE = { DRAFT: "slate", PENDING_APPROVAL: "amber", APPROVED: "green", CANCELLED: "red" } as const;
+const STATUS_TONE = {
+  DRAFT: "slate",
+  PENDING_APPROVAL: "amber",
+  CHANGES_REQUESTED: "amber",
+  REJECTED: "red",
+  APPROVED: "green",
+  CANCELLED: "red",
+} as const;
 
 function Metric({ label, value, sub, icon: Icon, accent = "brand" }: {
   label: string; value: string; sub?: string; icon: React.ComponentType<{ className?: string }>;
@@ -70,7 +77,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   if (sp.vendorId) where.vendorId = sp.vendorId;
   if (sp.q) where.basePoNumber = { contains: sp.q };
 
-  const [all, customers, vendors, backup, failedDocs, company] = await Promise.all([
+  const [all, customers, vendors, backup, failedDocs, company, pendingCorrections] = await Promise.all([
     prisma.purchaseOrder.findMany({
       where, orderBy: { createdAt: "desc" }, take: 500,
       include: { customer: { select: { name: true } }, vendor: { select: { name: true } }, customerPoRef: { select: { placeholderPoNumber: true } } },
@@ -80,6 +87,20 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     prisma.backupRun.findFirst({ orderBy: { startedAt: "desc" } }),
     prisma.documentGenerationJob.findMany({ where: { status: "FAILED" }, take: 10 }),
     prisma.company.findFirst(),
+    prisma.purchaseOrder.findMany({
+      where: { softDeletedAt: null, status: "CHANGES_REQUESTED", createdById: ctx.id },
+      orderBy: { updatedAt: "desc" },
+      take: 20,
+      include: {
+        customer: { select: { name: true } },
+        approvals: {
+          where: { action: "REQUEST_CHANGES" },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          include: { actor: { select: { name: true } } },
+        },
+      },
+    }),
   ]);
 
   const year = kolkataYear();
@@ -97,6 +118,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const statusCounts = {
     DRAFT: all.filter((p) => p.status === "DRAFT").length,
     PENDING_APPROVAL: all.filter((p) => p.status === "PENDING_APPROVAL").length,
+    CHANGES_REQUESTED: all.filter((p) => p.status === "CHANGES_REQUESTED").length,
+    REJECTED: all.filter((p) => p.status === "REJECTED").length,
     APPROVED: all.filter((p) => p.status === "APPROVED").length,
     CANCELLED: all.filter((p) => p.status === "CANCELLED").length,
   };
@@ -156,7 +179,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <div className="w-40">
             <label htmlFor="dash-status" className="mb-1 block text-[11px] font-medium text-muted">Status</label>
             <select id="dash-status" name="status" defaultValue={sp.status ?? ""} className="h-9 w-full rounded-lg border border-line-strong bg-surface px-2.5 text-sm text-ink focus:border-brand focus:outline-none">
-              <option value="">All statuses</option><option value="DRAFT">Draft</option><option value="PENDING_APPROVAL">Pending Approval</option><option value="APPROVED">Approved</option><option value="CANCELLED">Cancelled</option>
+              <option value="">All statuses</option><option value="DRAFT">Draft</option><option value="PENDING_APPROVAL">Pending Approval</option><option value="CHANGES_REQUESTED">Changes Requested</option><option value="REJECTED">Rejected</option><option value="APPROVED">Approved</option><option value="CANCELLED">Cancelled</option>
             </select>
           </div>
           <div className="w-44">
@@ -231,7 +254,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                     <td className="px-4 py-3 text-ink-secondary">{p.customer.name}</td>
                     <td className="px-4 py-3 text-muted">{p.vendor?.name ?? p.customerPoRef?.placeholderPoNumber ?? "—"}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums text-ink">{formatINR(p.grandTotal)}</td>
-                    <td className="whitespace-nowrap px-4 py-3"><Badge tone={STATUS_TONE[p.status as keyof typeof STATUS_TONE] ?? "slate"}>{p.status.replace("_", " ")}</Badge></td>
+                    <td className="whitespace-nowrap px-4 py-3"><Badge tone={STATUS_TONE[p.status as keyof typeof STATUS_TONE] ?? "slate"}>{p.status.replace(/_/g, " ")}</Badge></td>
                   </tr>
                 ))}
               </DataTable>
@@ -240,6 +263,29 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         </div>
 
         <div className="min-w-0 space-y-5">
+          {pendingCorrections.length > 0 && (
+            <Card>
+              <CardHeader><CardTitle>Pending Corrections</CardTitle><Badge tone="amber">{pendingCorrections.length} awaiting your action</Badge></CardHeader>
+              <CardContent className="space-y-3">
+                {pendingCorrections.map((p) => {
+                  const remark = p.approvals[0];
+                  return (
+                    <div key={p.id} className="rounded-lg border border-warning-border bg-warning-soft/40 p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Link href={`/purchase-orders/${p.id}`} className="font-semibold text-brand-ink hover:underline">{p.basePoNumber ?? "DRAFT (unassigned)"}</Link>
+                        <span className="text-muted">{p.customer.name}</span>
+                      </div>
+                      {remark?.comment && <p className="mt-1.5 text-ink-secondary"><strong>{remark.actor?.name ?? "Master Admin"}:</strong> {remark.comment}</p>}
+                      <Link href={`/purchase-orders/new?edit=${p.id}`} className="mt-2 inline-flex items-center gap-1 font-medium text-brand-ink hover:underline">
+                        <MessageSquareWarning className="h-3.5 w-3.5" /> Correct & Resubmit <ArrowUpRight className="h-3 w-3" />
+                      </Link>
+                    </div>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          )}
+
           <Card>
             <CardHeader><CardTitle>Quick Actions</CardTitle></CardHeader>
             <CardContent className="grid gap-2">
@@ -265,7 +311,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <CardHeader><CardTitle>Status Breakdown</CardTitle><span className="text-[11px] text-muted">{all.length} total</span></CardHeader>
             <CardContent className="space-y-3">
               {(Object.entries(statusCounts) as Array<[keyof typeof STATUS_TONE, number]>).map(([status, count]) => (
-                <DistributionBar key={status} label={status.replace("_", " ")} value={count} total={all.length} />
+                <DistributionBar key={status} label={status.replace(/_/g, " ")} value={count} total={all.length} />
               ))}
               <div className="border-t border-line pt-3 text-xs text-muted">
                 <div className="flex justify-between"><span>Internal placeholder value</span><span className="font-medium tabular-nums text-ink">{formatINR(internalValue)}</span></div>

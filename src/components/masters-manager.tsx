@@ -53,8 +53,6 @@ const fields = {
     "defaultPurchaseRate",
     "defaultGstRate",
     "subscriptionType",
-    "billingFrequency",
-    "defaultCommitmentPeriod",
   ],
   users: ["name", "email", "role", "password"],
   company: [
@@ -310,7 +308,7 @@ export function MastersManager({ entity, title, canManage }: { entity: Entity; t
                 e.preventDefault();
                 if (!view) void save(current);
               }}
-              className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+              className={entity === "products" ? "grid gap-4 sm:grid-cols-2" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"}
             >
               {fields[entity]
                 .filter((k) => k !== "password" || mode === "new")

@@ -31,6 +31,8 @@ enum PoStatus {
   PENDING_APPROVAL
   APPROVED
   CANCELLED
+  CHANGES_REQUESTED
+  REJECTED
 }
 
 enum SequenceFamily {
@@ -72,6 +74,11 @@ enum ApprovalAction {
   CANCEL
   REVISE
   ISSUE
+  REQUEST_CHANGES
+  REJECT
+  RESUBMIT
+  ADMIN_EDIT
+  CREATOR_EDIT
 }
 
 enum BackupKind {
@@ -337,6 +344,12 @@ model CustomerPOReference {
   @@index([originalPoNumber])
 }
 
+enum DiscountType {
+  NONE
+  PERCENTAGE
+  FIXED
+}
+
 model PurchaseOrder {
   id                    String          @id @default(uuid()) @db.VarChar(36)
   poType                PoType
@@ -359,6 +372,9 @@ model PurchaseOrder {
   domain                String?         @db.VarChar(191)
   taxTreatment          TaxTreatment?
   placeOfSupplyStateCode String?        @db.VarChar(2)
+  discountType          DiscountType    @default(NONE)
+  discountValue         Decimal         @default("0") @db.Decimal(16, 4)
+  discountAmount        Decimal         @default("0.00") @db.Decimal(14, 2)
   subtotal              Decimal         @default("0.00") @db.Decimal(14, 2)
   gstAmount             Decimal         @default("0.00") @db.Decimal(14, 2)
   grandTotal            Decimal         @default("0.00") @db.Decimal(14, 2)

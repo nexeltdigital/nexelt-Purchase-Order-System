@@ -1,5 +1,5 @@
 import type { Company, Customer, PurchaseOrder, PurchaseOrderDraftItem, Vendor, CustomerPOReference } from "@/generated/prisma/client";
-import { calculateOrder, determineTaxTreatment, type TaxTreatment } from "@/lib/finance";
+import { calculateOrder, type TaxTreatment } from "@/lib/finance";
 import { formatPoDate } from "@/lib/utils";
 import type { CompanySnapshot, PoPdfSnapshot } from "@/lib/po-types";
 
@@ -29,6 +29,7 @@ export function draftToPreviewSnapshot(
       quantity: i.quantity.toString(), unitRate: i.unitRate.toString(), taxRate: i.taxRate.toString(),
       taxTreatment: treatment,
     })),
+    po.poType === "VENDOR" ? { discountType: po.discountType, discountValue: po.discountValue.toString() } : undefined,
   );
   const items = po.draftItems.map((item, index) => {
     const c = computedLines[index]!;
@@ -36,7 +37,7 @@ export function draftToPreviewSnapshot(
       lineNo: item.lineNo, description: item.description, sku: item.sku,
       quantity: item.quantity.toString(), unit: item.unit,
       unitRate: item.unitRate.toString(), taxRate: item.taxRate.toString(),
-      amount: c.amount, taxTreatment: c.taxTreatment,
+      amount: c.amount, taxableAmount: c.taxableAmount, taxTreatment: c.taxTreatment,
       cgstAmount: c.cgstAmount, sgstAmount: c.sgstAmount, igstAmount: c.igstAmount,
       totalTaxAmount: c.totalTaxAmount, lineTotal: c.lineTotal,
       subscriptionStartDate: item.subscriptionStartDate ? formatPoDate(item.subscriptionStartDate) : null,
@@ -44,7 +45,6 @@ export function draftToPreviewSnapshot(
       subscriptionTerm: item.subscriptionTerm, autoRenew: item.autoRenew,
     };
   });
-  const lines = items;
   const refNumber = po.customerPoRef?.placeholderPoNumber
     ?? po.customerPoRef?.originalPoNumber
     ?? `DRAFT-${po.customerPoRef?.sourceCode ?? "REF"}`;
@@ -79,6 +79,7 @@ export function draftToPreviewSnapshot(
     },
     items,
     financial: {
+      ...(po.poType === "VENDOR" && { originalSubtotal: totals.originalSubtotal, discountType: totals.discountType, discountValue: totals.discountValue, discountAmount: totals.discountAmount }),
       subtotal: totals.subtotal, gstAmount: totals.gstAmount, grandTotal: totals.grandTotal,
       cgstAmount: totals.cgstAmount, sgstAmount: totals.sgstAmount, igstAmount: totals.igstAmount,
       amountInWords: totals.amountInWords,

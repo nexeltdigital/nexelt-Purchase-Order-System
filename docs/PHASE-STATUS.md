@@ -59,3 +59,19 @@
 ## Phase 03 follow-up · 2027-01-01 · Locally verified, production validation pending
 
 See [functional audit](FUNCTIONAL-AUDIT.md) for changes, evidence and outstanding checks. Three migrations passed on isolated MySQL 9.1. TypeScript, ESLint (warnings), 25 unit tests, a MySQL integration test, Chrome workflows and the production build passed locally. The archive migration is pending on production. No production verification, deployment, off-site restore sign-off or push was performed.
+
+## Phase 03 follow-up · 2027-01-02 · Simplified PO forms
+
+The shared PO wizard and revision form no longer request tax treatment, place of supply, customer reference details or auto-renew choices. New internal references use `PO_DEFAULT_REFERENCE_SOURCE=AUTO` by default. The existing sequence allocator still runs at approval. Edits preserve existing reference details and renewal flags.
+
+The server compares the vendor GSTIN for vendor orders or the company GSTIN for internal orders with the end customer GSTIN. Missing or conflicting information leaves GST unsplit while retaining the tax total.
+
+Verified locally against isolated MySQL with TypeScript, lint (warnings only), 32 automated tests and the production build. Chrome checks covered both PO types through issuance and PDF checksum verification, corrections, revisions, duplication, and responsive light and dark layouts. No deployment or production database changes were made.
+
+## Phase 03 follow-up · 2027-01-02 · Vendor discounts, subscription dates and PDF updates
+
+Vendor POs support no discount, a percentage (up to four decimal places) or a fixed INR amount (up to two decimal places). The server distributes the rounded deduction by line value before GST, assigning remaining paise by largest fractional remainder. Internal POs use undiscounted pricing. Each revision retains its financial snapshot. Both forms calculate annual end dates independently per line and retain manual changes. The product form omits billing frequency and default commitment period.
+
+The additive migration `20270102010000_vendor_discount` was applied only to an isolated MySQL test database. All 28 existing orders received zero discount. The 38 prior revision and document comparisons matched, and all 18 PDF file checksums matched after testing. Production requires migration review, staging verification, a verified backup and owner approval before `prisma migrate deploy`.
+
+Local checks passed for TypeScript, production build, 54 automated tests and ESLint (23 warnings). Chrome covered product add/edit, both PO types, discount changes, dates, approval, PDF previews and downloads, and revision retention. Rendered PDFs were checked for both discount modes and internal pricing. No production migration, deployment or push was performed.

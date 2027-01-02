@@ -10,7 +10,16 @@ import { PoActions } from "@/components/po-actions";
 
 export const dynamic = "force-dynamic";
 
-const STATUS_TONE = { DRAFT: "slate", PENDING_APPROVAL: "amber", APPROVED: "green", CANCELLED: "red" } as const;
+const STATUS_TONE = {
+  DRAFT: "slate",
+  PENDING_APPROVAL: "amber",
+  CHANGES_REQUESTED: "amber",
+  REJECTED: "red",
+  APPROVED: "green",
+  CANCELLED: "red",
+} as const;
+
+const statusLabel = (status: string) => status.replace(/_/g, " ");
 
 function Field({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -40,6 +49,11 @@ export default async function PoDetailPage({ params, searchParams }: { searchPar
   const latest = po.revisions[0] ?? null;
   const statusTone = STATUS_TONE[po.status as keyof typeof STATUS_TONE] ?? "slate";
   const attachments = [...new Map([...po.attachments, ...(po.customerPoRef?.attachments ?? [])].map(a=>[a.id,a])).values()];
+  const isCreator = po.createdById === ctx.id;
+  const lastReview = (action: "REQUEST_CHANGES" | "REJECT") =>
+    [...po.approvals].reverse().find((a) => a.action === action) ?? null;
+  const changesRequest = po.status === "CHANGES_REQUESTED" ? lastReview("REQUEST_CHANGES") : null;
+  const rejection = po.status === "REJECTED" ? lastReview("REJECT") : null;
 
   return (
     <div className="space-y-5">
@@ -50,7 +64,7 @@ export default async function PoDetailPage({ params, searchParams }: { searchPar
           </Link>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-semibold tracking-tight text-ink">{po.basePoNumber ?? "DRAFT (official number unassigned)"}</h1>
-            <Badge tone={statusTone}>{po.status.replace("_", " ")}</Badge>
+            <Badge tone={statusTone}>{statusLabel(po.status)}</Badge>
             {po.currentRevisionNo > 1 && <Badge tone="blue">Rev {String(po.currentRevisionNo).padStart(2, "0")}</Badge>}
           </div>
           <p className="mt-1.5 text-sm text-muted">
@@ -73,8 +87,29 @@ export default async function PoDetailPage({ params, searchParams }: { searchPar
 
       {saved==="draft"&&po.status==="DRAFT"&&<Alert tone="green">Draft saved.</Alert>}
       {saved==="submitted"&&po.status==="PENDING_APPROVAL"&&<Alert tone="green">Submitted for approval.</Alert>}
+      {saved==="edited"&&po.status==="PENDING_APPROVAL"&&<Alert tone="green">Changes saved. This PO remains in Pending Approval and requires explicit Master Admin approval to be issued.</Alert>}
+      {saved==="corrected"&&po.status==="CHANGES_REQUESTED"&&<Alert tone="green">Corrections saved. Resubmit this PO when ready for approval.</Alert>}
+      {saved==="resubmitted"&&po.status==="PENDING_APPROVAL"&&<Alert tone="green">Corrections resubmitted for approval.</Alert>}
       {latest&&latest.document?.status!=="READY"&&<Alert tone="amber">PO issued. PDF generation is pending. Check System Health before retrying.</Alert>}
-      <PoActions poId={po.id} status={po.status} permissions={perms} />
+      <PoActions poId={po.id} status={po.status} permissions={perms} isCreator={isCreator} />
+
+      {changesRequest && (
+        <Alert tone="amber"><AlertCircle className="h-4 w-4 shrink-0" />
+          <div className="space-y-1">
+            <p><strong>Correction requested by {changesRequest.actor?.name ?? "Master Admin"}{changesRequest.actor?.email ? ` (${changesRequest.actor.email})` : ""}:</strong> {changesRequest.comment}</p>
+            <p className="text-xs text-muted">Requested {changesRequest.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC · Returned to the original creator for correction. {isCreator ? "Edit the PO and resubmit when corrected." : ""}</p>
+          </div>
+        </Alert>
+      )}
+
+      {rejection && (
+        <Alert tone="red"><AlertCircle className="h-4 w-4 shrink-0" />
+          <div className="space-y-1">
+            <p><strong>Rejected by {rejection.actor?.name ?? "Master Admin"}{rejection.actor?.email ? ` (${rejection.actor.email})` : ""} on {rejection.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC:</strong> {rejection.comment}</p>
+            <p className="text-xs text-muted">This PO and all associated records are preserved. Rejected POs cannot be issued without an authorized reopening workflow.</p>
+          </div>
+        </Alert>
+      )}
 
       {po.status === "CANCELLED" && (
         <Alert tone="red"><AlertCircle className="h-4 w-4 shrink-0" />
@@ -103,6 +138,12 @@ export default async function PoDetailPage({ params, searchParams }: { searchPar
         <Card>
           <CardHeader><CardTitle>Financial Summary</CardTitle><Badge tone="blue">{po.currency}</Badge></CardHeader>
           <CardContent className="space-y-3">
+            {po.poType === "VENDOR" && po.discountAmount.gt(0) && (
+              <div className="flex justify-between text-sm">
+                <span className="text-muted">Discount{po.discountType === "PERCENTAGE" ? " (" + po.discountValue.toString() + "%)" : ""}</span>
+                <span className="font-medium tabular-nums text-ink">−₹{formatINR(po.discountAmount)}</span>
+              </div>
+            )}
             <div className="flex justify-between text-sm"><span className="text-muted">Subtotal</span><span className="font-medium tabular-nums text-ink">{formatINR(po.subtotal)}</span></div>
             <div className="flex justify-between text-sm"><span className="text-muted">GST</span><span className="font-medium tabular-nums text-ink">{formatINR(po.gstAmount)}</span></div>
             <div className="flex items-baseline justify-between border-t border-line pt-3">
@@ -185,7 +226,7 @@ export default async function PoDetailPage({ params, searchParams }: { searchPar
           <CardContent className="space-y-2.5">
             {po.approvals.length === 0 ? <p className="text-sm text-muted">No approval actions yet.</p> : po.approvals.map((a) => (
               <div key={a.id} className="flex flex-wrap justify-between gap-2 border-b border-line pb-2 text-xs last:border-0 last:pb-0">
-                <span className="text-ink-secondary"><strong className="text-ink">{a.action}</strong> by {a.actor?.name ?? "system"}{a.comment ? ` — ${a.comment}` : ""}</span>
+                <span className="text-ink-secondary"><strong className="text-ink">{statusLabel(a.action)}</strong> by {a.actor?.name ?? "system"}{a.comment ? ` — ${a.comment}` : ""}</span>
                 <span className="tabular-nums text-muted-light">{a.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC</span>
               </div>
             ))}
